@@ -218,6 +218,8 @@ namespace NitroSharp.NsScript
                 _ => null,
             };
 
+        internal bool? AsCondition() => IsNull ? false : AsBool();
+
         public bool? AsBool()
             => Type switch
             {
@@ -402,7 +404,7 @@ namespace NitroSharp.NsScript
 
         public static ConstantValue operator &(in ConstantValue left, in ConstantValue right)
         {
-            (bool? leftBool, bool? rightBool) = (left.AsBool(), right.AsBool());
+            (bool? leftBool, bool? rightBool) = (left.AsCondition(), right.AsCondition());
             if (leftBool.HasValue && rightBool.HasValue)
             {
                 return Boolean(leftBool.Value && rightBool.Value);
@@ -413,7 +415,7 @@ namespace NitroSharp.NsScript
 
         public static ConstantValue operator |(in ConstantValue left, in ConstantValue right)
         {
-            (bool? leftBool, bool? rightBool) = (left.AsBool(), right.AsBool());
+            (bool? leftBool, bool? rightBool) = (left.AsCondition(), right.AsCondition());
             if (leftBool.HasValue && rightBool.HasValue)
             {
                 return Boolean(leftBool.Value || rightBool.Value);

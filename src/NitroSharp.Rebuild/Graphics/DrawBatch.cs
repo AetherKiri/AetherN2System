@@ -172,7 +172,7 @@ internal sealed class DrawBatch(RenderContext context) : IDisposable
     private CommandList? _commandList;
     private bool _began;
     private Draw _lastDraw;
-    private Vector2 _lastAlphaMaskPosition = new(float.NaN);
+    private AlphaMaskParameters? _lastAlphaMask;
 
     public RenderTarget Target { get; private set; } = null!;
 
@@ -181,6 +181,7 @@ internal sealed class DrawBatch(RenderContext context) : IDisposable
         Debug.Assert(!_began);
         _commandList = commandList;
         Target = target;
+        _lastAlphaMask = null;
 
         _began = true;
     }
@@ -206,21 +207,19 @@ internal sealed class DrawBatch(RenderContext context) : IDisposable
         in QuadPrimitive quad,
         Texture texture,
         Texture alphaMask,
-        Vector2 alphaMaskPosition,
         BlendMode blendMode,
         FilterMode filterMode,
-        ScreenRectU? scissor)
+        ScreenRectU? scissor, AlphaMaskParameters? maskParameters = null)
     {
         Debug.Assert(_commandList is not null);
         ViewProjection vp = Target.OrthoProjection;
 
         QuadShaderResources resources = context.ShaderResources.Quad;
-        if (alphaMaskPosition != _lastAlphaMaskPosition)
+        var clip = maskParameters ?? AlphaMaskParameters.Unmasked;
+        if (_lastAlphaMask != clip)
         {
-            // TODO: is this really how we're gonna handle alpha masks?
-            var newValue = new Vector4(alphaMaskPosition, 0, 0);
-            UpdateBuffer(resources.AlphaMaskPositionBuffer, newValue);
-            _lastAlphaMaskPosition = alphaMaskPosition;
+            UpdateBuffer(resources.AlphaMaskPositionBuffer, clip);
+            _lastAlphaMask = clip;
         }
 
         PushQuad(quad, context.ShaderResources.Quad.GetPipeline(blendMode),
@@ -252,16 +251,17 @@ internal sealed class DrawBatch(RenderContext context) : IDisposable
 
     public void PushTransitionQuad(in QuadPrimitive quad, Texture texture, Texture mask,
         float progress, float feather, FilterMode filterMode, ScreenRectU? scissor, int legacyMode = 0,
-        BlendMode blendMode = BlendMode.Alpha)
+        BlendMode blendMode = BlendMode.Alpha, Texture? clip = null, AlphaMaskParameters? clipParameters = null)
     {
         TransitionShaderResources resources = context.ShaderResources.Transition;
         var parameters = new TransitionParameters(new Vector4(progress, feather, context.RenderScale, legacyMode),
             new Vector4(context.ViewportLeft, context.ViewportTop, 0, 0));
+        parameters.Clip = clipParameters ?? AlphaMaskParameters.Unmasked;
         UpdateBuffer(resources.ProgressBuffer, parameters);
         ViewProjection projection = Target.OrthoProjection;
         PushQuad(quad, resources.GetPipeline(blendMode), new ResourceBindings(
             new ResourceSetKey(projection.ResourceLayout, projection.Buffer.VdBuffer),
-            new ResourceSetKey(resources.InputLayout, texture, mask, context.GetSampler(filterMode)),
+            new ResourceSetKey(resources.InputLayout, texture, mask, context.GetSampler(filterMode), clip ?? context.WhiteTexture),
             new ResourceSetKey(resources.ParamLayout, resources.ProgressBuffer.VdBuffer)), scissor);
     }
 

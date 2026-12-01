@@ -14,7 +14,6 @@ internal partial class Sprite : RenderItem
     private bool _disposed;
     private uint _blurPasses;
     internal NsTone Tone { get; private set; }
-    internal bool RetireWhenIdle { get; set; }
     private bool _effectsDirty;
     private SpriteTexture? _filteredTexture;
 
@@ -48,19 +47,6 @@ internal partial class Sprite : RenderItem
         _effectsDirty = true;
     }
 
-    public override bool Request(NsEntityAction action)
-    {
-        if (action != NsEntityAction.DestroyWhenIdle) return base.Request(action);
-        RetireWhenIdle = true;
-        return true;
-    }
-
-    public override void Update(GameContext ctx)
-    {
-        base.Update(ctx);
-        if (RetireWhenIdle && !IsLocked && !HasActiveAnimations) World.DestroyEntity(this);
-    }
-
     public override DesignSize GetSize(RenderContext ctx)
         => _texture.GetSize(ctx);
 
@@ -82,14 +68,6 @@ internal partial class Sprite : RenderItem
     private void RenderCore(RenderContext ctx, DrawBatch drawBatch)
     {
         if (_texture.Kind == SpriteTextureKind.SolidColor && _texture.Color.A == 0) return;
-        Texture alphaMaskTex = ctx.WhiteTexture;
-        Vector2 alphaMaskPos = Vector2.Zero;
-        // if (TryGetAlphaMaskAscendant() is { } alphaMask)
-        // {
-        //     alphaMaskTex = ctx.Content.Get(alphaMask.Texture);
-        //     alphaMaskPos = alphaMask.Transform.Position.XY();
-        // }
-
         if (_effectsDirty)
         {
             _filteredTexture?.Dispose();
@@ -102,7 +80,7 @@ internal partial class Sprite : RenderItem
         (Vector2 uvTopLeft, Vector2 uvBottomRight) = displayedTexture.GetTexCoords(ctx);
         var quad = QuadPrimitive.Create(
             size,
-            ctx.GetTransformMatrix(Transform, size, useScaling: true, aligned: false),
+            ctx.GetTransformMatrix(VisualTransform, size, useScaling: true, aligned: false),
             uvTopLeft,
             uvBottomRight,
             Color.ToVector4()
@@ -111,8 +89,6 @@ internal partial class Sprite : RenderItem
         PushQuad(ctx, drawBatch,
             quad,
             displayedTexture.Resolve(ctx),
-            alphaMaskTex,
-            alphaMaskPos,
             null
         );
     }

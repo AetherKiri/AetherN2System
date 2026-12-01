@@ -6,11 +6,14 @@ layout(set = 1, binding = 0) uniform texture2D Texture;
 layout(set = 1, binding = 1) uniform texture2D Mask;
 layout(set = 1, binding = 2) uniform sampler Sampler;
 
+layout(set = 1, binding = 3) uniform texture2D Clip;
 layout(set = 2, binding = 0) uniform TransitionParameters
 {
     vec4 _Amounts; // progress, feather, render scale, reserved
     vec4 _Viewport; // framebuffer viewport origin, reserved
     vec4 _Coverage[64]; // packed legacy cumulative coverage for byte values 0..255
+    vec4 _ClipU;
+    vec4 _ClipV;
 };
 
 layout(location = 0) in vec4 fs_Color;
@@ -34,6 +37,10 @@ void main()
         coverage = _Coverage[index / 4][index % 4];
     }
     vec4 texel = texture(sampler2D(Texture, Sampler), fs_TexCoord);
-    float alpha = texel.a * fs_Color.a * coverage;
+    vec3 pixel = vec3(gl_FragCoord.xy, 1.0);
+    vec2 clipUV = vec2(dot(_ClipU.xyz, pixel), dot(_ClipV.xyz, pixel));
+    float clipAlpha = all(greaterThanEqual(clipUV, vec2(0))) && all(lessThanEqual(clipUV, vec2(1)))
+        ? _ClipU.w * texture(sampler2D(Clip, Sampler), clipUV).r : 0.0;
+    float alpha = texel.a * fs_Color.a * coverage * clipAlpha;
     OutColor = vec4((texel * fs_Color * alpha).xyz, alpha);
 }

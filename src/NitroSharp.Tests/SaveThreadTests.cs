@@ -15,6 +15,39 @@ namespace NitroSharp.Tests;
 
 public sealed class SaveThreadTests
 {
+    [Fact]
+    public void AColdLoadRestoresEachQuotedTargetAfterNestedCalls()
+    {
+        using var script = new Script("""
+            chapter main { Capture("outer"); }
+            function Capture("target") {
+                if ("target" == "outer") {
+                    Capture("inner");
+                    assert("target" == "outer");
+                } else {
+                    $target = "temporary";
+                    assert("target" == "inner");
+                }
+            }
+            """);
+        var vm = script.CreateVm();
+        var state = vm.CreateThread("test", "main")!.Value;
+        var builtins = new TestBuiltins();
+        for (int tick = 0; tick < 50 && builtins.Assertions == 0; tick++) vm.Tick(ref state, builtins);
+        Assert.Equal(1, builtins.Assertions);
+        using var bytes = new MemoryStream();
+        using (var writer = new BinaryWriter(bytes, Encoding.UTF8, leaveOpen: true)) vm.WriteThreadState(writer, state);
+        var restored = script.CreateVm();
+        RestoreGlobals(restored, SaveGlobals(vm));
+        bytes.Position = 0;
+        using var reader = new BinaryReader(bytes);
+        var copy = restored.ReadThreadState(reader);
+        Assert.Equal(bytes.Length, bytes.Position);
+        for (int tick = 0; tick < 50 && !copy.DoneExecuting; tick++) restored.Tick(ref copy, builtins);
+        Assert.True(copy.DoneExecuting);
+        Assert.Equal(2, builtins.Assertions);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
@@ -229,9 +262,9 @@ public sealed class SaveThreadTests
     }
 
     [Theory]
-    [InlineData(2, 0)]
+    [InlineData(3, 0)]
     [InlineData(1, -1)]
-    [InlineData(1, 4097)]
+    [InlineData(2, 4097)]
     public void VmRejectsUnsupportedVersionsAndInvalidStackSizes(int version, int count)
     {
         using var script = new Script("chapter main { }");

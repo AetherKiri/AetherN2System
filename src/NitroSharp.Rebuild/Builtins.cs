@@ -109,6 +109,12 @@ internal sealed partial class Builtins : BuiltInFunctions
         }
     }
 
+    public override void LoadColor(in EntityPath entityPath, uint width, uint height, NsColor color)
+    {
+        if (ResolveEntityPath(entityPath, out EntityName name, out Entity? parent))
+            _world.AddEntity(new Image(name, parent, SpriteTexture.SolidColor(color.ToRgbaFloat(), new DesignSizeU(width, height))));
+    }
+
     public override void LoadImage(in EntityPath entityPath, string source)
     {
         if (ResolveEntityPath(entityPath, out EntityName name, out Entity? parent))
@@ -124,6 +130,14 @@ internal sealed partial class Builtins : BuiltInFunctions
             _world.AddEntity(new Sprite(name, parent, priority, GetSpriteTexture(source)))
                 .WithPosition(_ctx.RenderContext, x, y);
         }
+    }
+
+    public override void CreateAlphaMask(in EntityPath entityPath, int priority, NsCoordinate x, NsCoordinate y,
+        string imagePath, bool inheritTransform)
+    {
+        if (!ResolveEntityPath(entityPath, out EntityName name, out Entity? parent)) return;
+        var texture = _ctx.Content.RequestTexture(imagePath) ?? throw new FileNotFoundException("Alpha mask was not found.", imagePath);
+        _world.AddEntity(new AlphaMask(name, parent, priority, texture, inheritTransform)).WithPosition(_ctx.RenderContext, x, y);
     }
 
     public override void CreateEffect(in EntityPath entityPath, int priority, NsCoordinate x, NsCoordinate y,
@@ -257,6 +271,24 @@ internal sealed partial class Builtins : BuiltInFunctions
 
     public override void WaitPlay(in EntityQuery query, bool allowSkip = false) => CurrentThread.WaitForMedia(query, allowSkip);
 
+    public override void WaitMove(in EntityQuery query)
+    {
+        if (!CurrentThread.HasAnimationCompleted(query, Thread.WaitCondition.MoveCompleted))
+            CurrentThread.Wait(new Thread.WaitOperation(Thread.WaitCondition.MoveCompleted, query, null));
+    }
+
+    public override void Shake(in EntityQuery query, TimeSpan duration, NsCoordinate startX, NsCoordinate startY,
+        NsCoordinate endX, NsCoordinate endY, uint freq, NsEaseFunction easeFunction, TimeSpan waitTimeout)
+    {
+        duration = AdjustDuration(duration);
+        foreach (Entity entity in Query(query))
+            foreach (Entity node in entity.DescendantsAndSelf())
+                if (node is RenderItem visual)
+                    visual.Shake(new Vector2(startX.Value.pos, startY.Value.pos), new Vector2(endX.Value.pos, endY.Value.pos),
+                        freq, duration, easeFunction);
+        WaitOpt(Thread.WaitCondition.ShakeCompleted, query, AdjustDuration(waitTimeout));
+    }
+
     public override void WaitAction(in EntityQuery query, TimeSpan? timeout)
         => CurrentThread.WaitForEntityActions(query,
             timeout is { } duration ? Clock.Elapsed + AdjustDuration(duration) : null);
@@ -373,7 +405,7 @@ internal sealed partial class Builtins : BuiltInFunctions
         if (ResolveEntityPath(path, out EntityName name, out Entity? parent) && parent is RenderItem box)
         {
             var page = _world.AddEntity(new DialoguePage(name, parent, box.Priority,
-                blockToken, maxWidth, maxHeight, lineSpacing, _ctx.Profile.DialogueFontScale));
+                blockToken.WithCallerArguments(CurrentThread.State), maxWidth, maxHeight, lineSpacing, _ctx.Profile.DialogueFontScale));
             page.ScriptScope = CurrentThread.EntityContext;
             page.Transform.Position = box.Transform.Position;
             page.SetAlias(EntityAlias.Parse(blockToken.BlockName));
@@ -410,6 +442,12 @@ internal sealed partial class Builtins : BuiltInFunctions
 
     public override Vector2 GetCursorPosition()
         => Scrollbar.ToDesignPosition(_ctx.RenderContext, _ctx.InputContext.MousePosition);
+
+    public override void MoveCursor(int x, int y)
+    {
+        var matrix = _ctx.RenderContext.GetTransformMatrix(NitroSharp.Graphics.Transform.Default, default, true, false);
+        _ctx.Window.SetMousePosition(Vector2.Transform(new Vector2(x, y), matrix));
+    }
 
     public override void CreateScrollbar(in EntityPath path, int priority, int x1, int y1,
         int x2, int y2, NsRational initialValue, NsScrollDirection scrollDirection, string knobImage)
@@ -926,7 +964,7 @@ internal sealed partial class Builtins : BuiltInFunctions
 
     private TimeSpan AdjustDuration(TimeSpan duration)
     {
-        return _ctx.StorySkipping ? TimeSpan.Zero : duration;
+        return duration == TimeSpan.Zero || _ctx.StorySkipping ? TimeSpan.Zero : duration;
     }
 
     public override void SetAlias(in EntityQuery query, in EntityAlias alias)

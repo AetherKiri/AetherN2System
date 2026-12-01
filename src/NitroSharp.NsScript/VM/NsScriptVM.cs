@@ -273,7 +273,7 @@ public sealed class NsScriptVM
     // Saves retain bytecode offsets, so callers must verify the game/save format before restoring.
     public void WriteThreadState(BinaryWriter writer, in NsScriptThreadState state)
     {
-        writer.Write(1);
+        writer.Write(2);
         writer.Write(state.CallFrameStack.Count);
         foreach (CallFrame frame in state.CallFrameStack.AsSpan())
         {
@@ -283,6 +283,7 @@ public sealed class NsScriptVM
             writer.Write(frame.EndPosition.HasValue);
             if (frame.EndPosition is { } end) writer.Write(end);
             writer.Write(frame.HasCallScope);
+            WriteQuotedArguments(writer, frame.RuntimeInfo, frame.QuotedArguments);
         }
         var arrayReferences = new Dictionary<NsArray, (string Name, ConstantValue[] Path)>();
         foreach ((string name, int index) in GlobalsLookup.Variables.OrderBy(entry => entry.Value))
@@ -322,7 +323,8 @@ public sealed class NsScriptVM
 
     public NsScriptThreadState ReadThreadState(BinaryReader reader)
     {
-        if (reader.ReadInt32() != 1) throw new InvalidDataException("Unsupported VM thread save version.");
+        int version = reader.ReadInt32();
+        if (version is not (1 or 2)) throw new InvalidDataException("Unsupported VM thread save version.");
         var state = new NsScriptThreadState
         {
             CallFrameStack = new ValueStack<CallFrame>(4),
@@ -341,11 +343,13 @@ public sealed class NsScriptVM
             if (pc < routine.BytecodeStart || pc > module.Code.Length || (pc == module.Code.Length && end != pc)
                 || end is { } limit && (limit < pc || limit > module.Code.Length))
                 throw new InvalidDataException("Invalid saved bytecode position.");
-            state.CallFrameStack.Push(new CallFrame(module, subroutine, pc)
+            var frame = new CallFrame(module, subroutine, pc)
             {
                 EndPosition = end,
                 HasCallScope = reader.ReadBoolean()
-            });
+            };
+            frame.QuotedArguments = ReadQuotedArguments(frame.RuntimeInfo, version == 1 ? null : reader);
+            state.CallFrameStack.Push(frame);
         }
         int values = ReadSaveCount(reader, 1_000_000);
         for (int i = 0; i < values; i++)
@@ -461,6 +465,7 @@ public sealed class NsScriptVM
 
         if (module is null) { return null; }
         var frame = CreateEntryPointCallFrame(module, (ushort)index);
+        frame.QuotedArguments = ReadQuotedArguments(frame.RuntimeInfo, null);
         return new NsScriptThreadState(frame);
     }
 
@@ -469,9 +474,25 @@ public sealed class NsScriptVM
     {
         var frame = new CallFrame(token.Module, (ushort)token.SubroutineIndex, code.Position)
         {
-            EndPosition = code.Position + code.Length
+            EndPosition = code.Position + code.Length,
+            QuotedArguments = token.QuotedArguments
         };
+        frame.QuotedArguments ??= ReadQuotedArguments(frame.RuntimeInfo, null);
         return new NsScriptThreadState(frame);
+    }
+
+    internal static void WriteQuotedArguments(BinaryWriter writer, in SubroutineRuntimeInfo info, ConstantValue[]? arguments)
+    {
+        foreach (int i in info.QuotedParameters) WriteSaveValue(writer, arguments?[i] ?? ConstantValue.Null);
+    }
+
+    internal ConstantValue[]? ReadQuotedArguments(in SubroutineRuntimeInfo info, BinaryReader? reader)
+    {
+        if (info.QuotedParameters.Length == 0) return null;
+        var arguments = new ConstantValue[info.ParameterNames.Length];
+        foreach (int i in info.QuotedParameters)
+            arguments[i] = reader is null ? GetHostVariable(info.ParameterNames[i][1..^1]) : ReadSaveValue(reader);
+        return arguments;
     }
 
     internal ref ConstantValue GetVariable(int index)
@@ -567,6 +588,17 @@ public sealed class NsScriptVM
 
             switch (opcode)
             {
+                case Opcode.PassQuotedArgument:
+                    // Keep the original three-byte call-site layout for saved program counters.
+                    program.DecodeToken();
+                    evalStack.Peek() = evalStack.Peek().WithSlot(-1);
+                    break;
+                case Opcode.LoadQuotedArgument:
+                    evalStack.Push(frame.QuotedArguments![program.DecodeToken()]);
+                    break;
+                case Opcode.StoreQuotedArgument:
+                    frame.QuotedArguments![program.DecodeToken()] = evalStack.Pop();
+                    break;
                 case Opcode.StoreVar:
                     int index = program.DecodeToken();
                     GetVariable(index) = evalStack.Pop();
@@ -650,7 +682,7 @@ public sealed class NsScriptVM
                     break;
                 case Opcode.Invert:
                     val = ref evalStack.Peek();
-                    bool boolean = val.AsBool()
+                    bool boolean = val.AsCondition()
                         ?? throw new InvalidOperationException($"Operator '!' cannot be applied to a value of type '{val.Type}'.");
                     val = ConstantValue.Boolean(!boolean);
                     break;
@@ -663,7 +695,7 @@ public sealed class NsScriptVM
                     CallFrame newFrame = opcode == Opcode.Call
                         ? CreateEntryPointCallFrame(frame.Module, program.DecodeToken())
                         : externalCall(ref program);
-                    ClearOmittedArguments(thisModule, callOffset, newFrame);
+                    BindArguments(thisModule, callOffset, ref newFrame, ref evalStack);
                     frame.ProgramCounter = program.Position;
                     thread.CallFrameStack.Push(newFrame);
                     if (opcode == Opcode.Call && _log.IsDebugEnabled)
@@ -1056,15 +1088,24 @@ public sealed class NsScriptVM
         };
     }
 
-    private void ClearOmittedArguments(NsxModule caller, CodeOffset offset, in CallFrame callee)
+    private void BindArguments(NsxModule caller, CodeOffset offset, ref CallFrame callee, ref ValueStack<ConstantValue> stack)
     {
-        if (caller.PartialCalls?.TryGetValue(offset, out byte argumentCount) != true) return;
-        string[] parameters = callee.RuntimeInfo.ParameterNames;
-        for (int i = argumentCount; i < parameters.Length; i++)
+        ref readonly var info = ref callee.RuntimeInfo;
+        string[] parameters = info.ParameterNames;
+        int count = caller.PartialCalls is { } partial && partial.TryGetValue(offset, out byte supplied)
+            ? supplied : parameters.Length;
+        if (info.QuotedParameters.Length > 0)
         {
+            callee.QuotedArguments = new ConstantValue[parameters.Length];
+            for (int j = info.QuotedParameters.Length - 1; j >= 0; j--)
+            {
+                int i = info.QuotedParameters[j];
+                callee.QuotedArguments[i] = i < count ? stack.Pop() : ConstantValue.Null;
+            }
+        }
+        for (int i = count; i < parameters.Length; i++)
             if (GlobalsLookup.Variables.TryGetValue(parameters[i], out int slot))
                 GetVariable(slot) = ConstantValue.Null;
-        }
     }
 
     private static CallFrame CreateEntryPointCallFrame(NsxModule module, ushort subroutineIndex)

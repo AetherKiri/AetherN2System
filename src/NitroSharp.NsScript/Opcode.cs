@@ -32,6 +32,10 @@ public enum Opcode : byte
     LoadIndex = 0x25,       // <>
     StoreIndex = 0x26,      // <byte assignment operator>
 
+    PassQuotedArgument = 0x27, // <ushort original global slot>, pass the value on the evaluation stack
+    LoadQuotedArgument = 0x28, // <ushort parameter index>
+    StoreQuotedArgument = 0x29,
+
     Jump = 0x30,            // <short offset>
     JumpIfTrue = 0x31,      // <short offset>
     JumpIfFalse = 0x32,     // <short offset>

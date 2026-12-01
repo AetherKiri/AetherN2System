@@ -94,10 +94,13 @@ public sealed class FunctionDeclaration : SubroutineDeclaration
 
 public sealed class Parameter : SyntaxNode
 {
-    internal Parameter(string name, TextSpan span) : base(span)
+    internal Parameter(string name, TextSpan span, bool quoted) : base(span)
     {
         Name = name;
+        IsQuoted = quoted;
     }
+
+    internal bool IsQuoted { get; }
 
     public string Name { get; }
     public override SyntaxNodeKind Kind => SyntaxNodeKind.Parameter;

@@ -197,8 +197,17 @@ internal ref struct Emitter
         EmitLoadImm(val);
     }
 
+    private ParameterSymbol? QuotedParameter(Expression expression)
+        => expression is NameExpression { Sigil: SigilKind.None } name
+            && _subroutine.LookupParameter(name.Name) is { IsQuoted: true } parameter ? parameter : null;
+
     private void EmitNameExpression(NameExpression expression)
     {
+        if (QuotedParameter(expression) is { } parameter)
+        {
+            EmitStore(Opcode.LoadQuotedArgument, parameter.Index);
+            return;
+        }
         LookupResult lookupResult = _checker.LookupNonInvocableSymbol(expression);
         switch (lookupResult.Variant)
         {
@@ -265,7 +274,12 @@ internal ref struct Emitter
 
         Opcode loadOp;
         ushort token;
-        if (target.Variant == LookupResultVariant.Variable)
+        if (QuotedParameter(assignmentExpr.Target) is { } parameter)
+        {
+            token = parameter.Index;
+            loadOp = Opcode.LoadQuotedArgument;
+        }
+        else if (target.Variant == LookupResultVariant.Variable)
         {
             token = GetVariableToken(target.Global);
             loadOp = Opcode.LoadVar;
@@ -306,9 +320,12 @@ internal ref struct Emitter
                 break;
         }
 
-        Opcode storeOp = target.Variant == LookupResultVariant.Variable
-            ? Opcode.StoreVar
-            : Opcode.StoreFlag;
+        Opcode storeOp = loadOp switch
+        {
+            Opcode.LoadQuotedArgument => Opcode.StoreQuotedArgument,
+            Opcode.LoadVar => Opcode.StoreVar,
+            _ => Opcode.StoreFlag
+        };
         EmitStore(storeOp, token);
         EmitLoadImm(ConstantValue.Null);
     }
@@ -338,7 +355,8 @@ internal ref struct Emitter
                 // retain their constant identity when forwarded through helpers.
                 _suppressNameConstantLookup = false;
                 EmitExpression(arguments[i]);
-                EmitStore(Opcode.StoreVar, GetVariableToken(target.Parameters[i].Name));
+                ParameterSymbol parameter = target.Parameters[i];
+                EmitStore(parameter.IsQuoted ? Opcode.PassQuotedArgument : Opcode.StoreVar, GetVariableToken(parameter.Name));
                 _suppressConstantLookup = suppressConstantLookup;
                 _suppressNameConstantLookup = suppressNameConstantLookup;
             }

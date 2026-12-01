@@ -29,5 +29,12 @@ chapter main
     WaitKey();
     DrawTransition("multiply", 0, 1000, 1000, 0, null, "mask.png", 0);
     WaitKey();
+    Delete("multiply");
+    CreateColor("background", 0, 0, 0, 320, 180, "RED");
+    CreateMask("clip", 1, 40, 0, "mask.png", false);
+    CreateColor("clip/foreground", 20, 0, 0, 320, 180, "BLUE");
+    WaitKey();
+    DrawTransition("clip/foreground", 0, 500, 500, 0, null, "mask.png", 0);
+    WaitKey();
     Exit();
 }

@@ -171,15 +171,15 @@ internal sealed class QuadShaderResources : IDisposable
         };
         _multiplicativeBlend = factory.CreateGraphicsPipeline(in pipelineDesc);
 
-        AlphaMaskPositionBuffer = new GpuBuffer<Vector4>(
+        AlphaMaskPositionBuffer = new GpuBuffer<AlphaMaskParameters>(
             graphicsDevice,
             BufferUsage.UniformBuffer,
-            Vector4.Zero
+            AlphaMaskParameters.Unmasked
         );
     }
 
     public ResourceLayout ResourceLayout { get; }
-    public GpuBuffer<Vector4> AlphaMaskPositionBuffer { get; }
+    public GpuBuffer<AlphaMaskParameters> AlphaMaskPositionBuffer { get; }
 
     public Pipeline GetPipeline(BlendMode blendMode)
     {
@@ -387,12 +387,14 @@ internal struct TransitionParameters
     public Vector4 Amounts;
     public Vector4 Viewport;
     public TransitionCoverage Coverage;
+    public AlphaMaskParameters Clip;
 
     public TransitionParameters(Vector4 amounts, Vector4 viewport)
     {
         Amounts = amounts;
         Viewport = viewport;
         Coverage = default;
+        Clip = AlphaMaskParameters.Unmasked;
         if (amounts.W > 0)
             for (int i = 0; i < 256; i++)
                 Coverage[i] = LegacyTransitionCoverage.Calculate(amounts.X, i, amounts.W >= 2);
@@ -425,7 +427,8 @@ internal sealed class TransitionShaderResources : IDisposable
                 "Sampler",
                 ResourceKind.Sampler,
                 ShaderStages.Fragment
-            )
+            ),
+            new ResourceLayoutElementDescription("Clip", ResourceKind.TextureReadOnly, ShaderStages.Fragment)
         ));
 
         ParamLayout = factory.CreateResourceLayout(new ResourceLayoutDescription(

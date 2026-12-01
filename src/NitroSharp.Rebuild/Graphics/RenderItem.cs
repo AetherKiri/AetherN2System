@@ -34,6 +34,7 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
     private RotationAnimation? _rotationAnimation;
     private MaskTransition? _transition;
     private bool _transitionActive;
+    private ShakeAnimation? _shake;
 
     protected RenderItem(EntityName name, Entity? parent, int priority) : base(name, parent)
     {
@@ -47,6 +48,18 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
 
     public ref RgbaFloat Color => ref _color;
     public ref Transform Transform => ref _transform;
+    internal Transform VisualTransform
+    {
+        get
+        {
+            Transform result = _transform;
+            if (_shake is not null) result.Position += new Vector3(_shake.Offset, 0);
+            return result;
+        }
+    }
+
+    internal void Shake(Vector2 start, Vector2 end, uint rate, TimeSpan duration, NsEaseFunction ease)
+        => _shake = duration > TimeSpan.Zero && rate != 0 ? new ShakeAnimation(start, end, rate, duration, ease) : null;
 
     public BlendMode BlendMode { get; set; } = BlendMode.Alpha;
     public FilterMode FilterMode { get; set; } = FilterMode.Linear;
@@ -57,6 +70,12 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
     {
         switch (action)
         {
+            case NsEntityAction.EnableFiltering:
+                FilterMode = FilterMode.Linear;
+                return true;
+            case NsEntityAction.DestroyWhenIdle when this is Sprite or PlainEffect or SolidColorRect or TextBlock:
+                RetireWhenIdle = true;
+                return true;
             case NsEntityAction.HideWithText:
                 HidesWithText = true;
                 return true;
@@ -82,6 +101,7 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
     public override void Update(GameContext ctx)
     {
         bool finish = ctx.StorySkipping;
+        AdvanceAnimation(ref _shake, ctx.DeltaTime, finish);
         AdvanceAnimation(ref _fadeAnimation, ctx.DeltaTime, finish);
         AdvanceAnimation(ref _moveAnimation, ctx.DeltaTime, finish);
         AdvanceAnimation(ref _bezierMoveAnimation, ctx.DeltaTime, finish);
@@ -89,6 +109,7 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
         AdvanceAnimation(ref _rotationAnimation, ctx.DeltaTime, finish);
         if (_transitionActive && _transition?.Update(ctx.DeltaTime, finish) is false) _transitionActive = false;
 
+        if (RetireWhenIdle && !IsLocked && !HasActiveAnimations) World.DestroyEntity(this);
         PerformLayout(ctx, null);
     }
 
@@ -115,12 +136,13 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
     }
 
     protected bool HasActiveAnimations => _fadeAnimation is not null || _moveAnimation is not null
-        || _bezierMoveAnimation is not null || _scaleAnimation is not null || _rotationAnimation is not null || _transitionActive;
+        || _bezierMoveAnimation is not null || _scaleAnimation is not null || _rotationAnimation is not null || _transitionActive || _shake is not null;
 
     public override bool IsAnimationActive(AnimationKind animationKind)
     {
         return animationKind switch
         {
+            AnimationKind.Shake => _shake is not null,
             AnimationKind.Fade => _fadeAnimation is not null,
             AnimationKind.Move => _moveAnimation is not null,
             AnimationKind.BezierMove => _bezierMoveAnimation is not null,
@@ -139,17 +161,25 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
         _transitionActive = duration > TimeSpan.Zero;
     }
 
-    protected void PushQuad(RenderContext context, DrawBatch batch, in QuadPrimitive quad, Texture texture,
-        Texture alphaMask, Vector2 alphaMaskPosition, ScreenRectU? scissor)
+    protected void PushQuad(RenderContext context, DrawBatch batch, in QuadPrimitive quad, Texture texture, ScreenRectU? scissor)
     {
+        Texture alphaMask = context.WhiteTexture;
+        var maskParameters = AlphaMaskParameters.Unmasked;
+        for (Entity? ancestor = Parent; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            if (ancestor is not AlphaMask clip) continue;
+            alphaMask = context.Content.Get(clip.Texture);
+            maskParameters = clip.Parameters(context);
+            break;
+        }
         if (_transition is { } transition && transition.ProgressValue < 1)
         {
             if (transition.ProgressValue <= 0) return;
             if (transition.Mask is not { } mask) return;
             batch.PushTransitionQuad(quad, texture, context.Content.Get(mask), transition.ProgressValue,
-                transition.Feather, FilterMode, scissor, blendMode: BlendMode);
+                transition.Feather, FilterMode, scissor, blendMode: BlendMode, clip: alphaMask, clipParameters: maskParameters);
         }
-        else batch.PushQuad(quad, texture, alphaMask, alphaMaskPosition, BlendMode, FilterMode, scissor);
+        else batch.PushQuad(quad, texture, alphaMask, BlendMode, FilterMode, scissor, maskParameters);
     }
 
     public override void Dispose()
