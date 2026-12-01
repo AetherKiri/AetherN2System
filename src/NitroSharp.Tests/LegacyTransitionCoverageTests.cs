@@ -44,7 +44,8 @@ public sealed class LegacyTransitionCoverageTests
     [Fact]
     public void UniformBufferMatchesPackedGlslCoverageAndMaskedValues()
     {
-        Assert.Equal(32 + 64 * 16, Marshal.SizeOf<TransitionParameters>());
+        Assert.Equal(32 + 64 * 16, Marshal.OffsetOf<TransitionParameters>(nameof(TransitionParameters.Clip)).ToInt32());
+        Assert.Equal(32 + 64 * 16 + 32, Marshal.SizeOf<TransitionParameters>());
         var parameters = new TransitionParameters(new(17f / 128, 0, 1, 2), default);
         Assert.Equal(8f / 256, parameters.Coverage[128]);
         Assert.Equal(0, parameters.Coverage[255]);

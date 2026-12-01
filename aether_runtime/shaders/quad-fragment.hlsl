@@ -1,7 +1,7 @@
 cbuffer AlphaMaskPos : register(b1)
 {
-    float2 _33_AlphaMaskPos : packoffset(c0);
-    float2 _33_padding : packoffset(c0.z);
+    float4 _40_ClipU : packoffset(c0);
+    float4 _40_ClipV : packoffset(c1);
 };
 
 Texture2D<float4> Texture : register(t0);
@@ -25,20 +25,32 @@ struct SPIRV_Cross_Output
     float4 OutColor : SV_Target0;
 };
 
-uint2 spvTextureSize(Texture2D<float4> Tex, uint Level, out uint Param)
-{
-    uint2 ret;
-    Tex.GetDimensions(Level, ret.x, ret.y, Param);
-    return ret;
-}
-
 void frag_main()
 {
     float4 texel = Texture.Sample(Sampler, fs_TexCoord);
-    uint _43_dummy_parameter;
-    float2 maskUV = (gl_FragCoord.xy - _33_AlphaMaskPos) / float2(int2(spvTextureSize(AlphaMask, uint(0), _43_dummy_parameter)));
-    float mask = AlphaMask.Sample(Sampler, maskUV).x;
-    float alpha = (texel.w * fs_Color.w) * mask;
+    float3 pixel = float3(gl_FragCoord.xy, 1.0f);
+    float2 clipUV = float2(dot(_40_ClipU.xyz, pixel), dot(_40_ClipV.xyz, pixel));
+    bool _64 = all(bool2(clipUV.x >= 0.0f.xx.x, clipUV.y >= 0.0f.xx.y));
+    bool _71;
+    if (_64)
+    {
+        _71 = all(bool2(clipUV.x <= 1.0f.xx.x, clipUV.y <= 1.0f.xx.y));
+    }
+    else
+    {
+        _71 = _64;
+    }
+    float _72;
+    if (_71)
+    {
+        _72 = _40_ClipU.w * AlphaMask.Sample(Sampler, clipUV).x;
+    }
+    else
+    {
+        _72 = 0.0f;
+    }
+    float clipAlpha = _72;
+    float alpha = (texel.w * fs_Color.w) * clipAlpha;
     OutColor = float4(((texel * fs_Color) * alpha).xyz, alpha);
 }
 

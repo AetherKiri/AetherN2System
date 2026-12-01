@@ -256,7 +256,7 @@ public sealed class FunctionSymbol : SubroutineSymbol, IEquatable<FunctionSymbol
             _parameterMap = new Dictionary<string, ParameterSymbol>();
             foreach (Parameter paramSyntax in declaration.Parameters)
             {
-                var parameter = new ParameterSymbol(this, paramSyntax.Name);
+                var parameter = new ParameterSymbol(this, paramSyntax.Name, builder.Count, paramSyntax.IsQuoted);
                 builder.Add(parameter);
                 _parameterMap.Add(parameter.Name, parameter);
             }
@@ -285,11 +285,16 @@ public sealed class FunctionSymbol : SubroutineSymbol, IEquatable<FunctionSymbol
 
 public sealed class ParameterSymbol : NamedSymbol
 {
-    internal ParameterSymbol(FunctionSymbol containingFunction, string name)
+    internal ParameterSymbol(FunctionSymbol containingFunction, string name, int index, bool quoted)
         : base(name)
     {
         ContainingFunction = containingFunction;
+        Index = checked((ushort)index);
+        IsQuoted = quoted;
     }
+
+    internal ushort Index { get; }
+    internal bool IsQuoted { get; }
 
     public FunctionSymbol ContainingFunction { get; }
     public override SymbolKind Kind => SymbolKind.Parameter;

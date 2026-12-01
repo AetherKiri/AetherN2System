@@ -247,7 +247,7 @@ internal sealed partial class DialoguePage : RenderItem
     {
         if (!_entered || IsPendingDestruction || ctx.VM.SystemVariables.IsTextErased) return;
         RenderContext render = ctx.RenderContext;
-        Matrix4x4 transform = render.GetTransformMatrix(Transform, GetSize(render), useScaling: true, aligned: false);
+        Matrix4x4 transform = render.GetTransformMatrix(VisualTransform, GetSize(render), useScaling: true, aligned: false);
         render.Text.Render(render, render.MainBatch, _layout,
             transform,
             new Vector2(_margin.X, _margin.Y),

@@ -434,6 +434,7 @@ public abstract class CompiledDialogueBlockPart
 public readonly struct SubroutineRuntimeInfo
 {
     internal readonly string[] ParameterNames;
+    internal readonly int[] QuotedParameters;
     private readonly Dictionary<string, int>? _dialogueBlockMap;
 
     public readonly SubroutineKind SubroutineKind;
@@ -465,8 +466,13 @@ public readonly struct SubroutineRuntimeInfo
 
         int parameterCount = SubroutineKind == SubroutineKind.Function ? reader.ReadByte() : 0;
         ParameterNames = parameterCount > 0 ? new string[parameterCount] : [];
+        var quoted = new List<int>();
         for (int i = 0; i < parameterCount; i++)
+        {
             ParameterNames[i] = reader.ReadLengthPrefixedUtf8String();
+            if (ParameterNames[i].StartsWith('"')) quoted.Add(i);
+        }
+        QuotedParameters = quoted.ToArray();
     }
 
     internal int LookupDialogueBlockIndex(string dialogueBlockName)

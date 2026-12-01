@@ -451,7 +451,7 @@ namespace NitroSharp.Graphics
                 var size = DesignResolution.ToFloatSize();
                 var quad = QuadPrimitive.Create(size, GetTransformMatrix(Transform.Default, size, true, false),
                     topLeft, bottomRight, new Vector4(1, 1, 1, alpha));
-                batch.PushQuad(quad, texture.Resolve(this), WhiteTexture, Vector2.Zero,
+                batch.PushQuad(quad, texture.Resolve(this), WhiteTexture,
                     BlendMode.Alpha, FilterMode.Point, null);
             }
         }

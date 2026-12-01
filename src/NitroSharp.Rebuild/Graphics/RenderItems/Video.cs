@@ -112,7 +112,7 @@ internal sealed partial class Video : RenderItem
         RenderContext render = ctx.RenderContext;
         DesignSize size = GetSize(render);
         var quad = QuadPrimitive.Create(size,
-            render.GetTransformMatrix(Transform, size, useScaling: true, aligned: false),
+            render.GetTransformMatrix(VisualTransform, size, useScaling: true, aligned: false),
             Vector2.Zero, Vector2.One, Color.ToVector4());
         (Texture luma, Texture chroma) = _media.VideoFrames.GetDeviceTextures();
         render.MainBatch.PushVideo(quad, luma, chroma, _alpha, BlendMode, FilterMode, null);

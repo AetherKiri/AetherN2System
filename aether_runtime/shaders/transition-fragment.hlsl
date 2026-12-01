@@ -3,11 +3,14 @@ cbuffer TransitionParameters : register(b1)
     float4 _20_Amounts : packoffset(c0);
     float4 _20_Viewport : packoffset(c1);
     float4 _20_Coverage[64] : packoffset(c2);
+    float4 _20_ClipU : packoffset(c66);
+    float4 _20_ClipV : packoffset(c67);
 };
 
 Texture2D<float4> Mask : register(t1);
 SamplerState Sampler : register(s0);
 Texture2D<float4> Texture : register(t0);
+Texture2D<float4> Clip : register(t2);
 
 static float4 gl_FragCoord;
 static float2 fs_TexCoord;
@@ -73,7 +76,29 @@ void frag_main()
         coverage = _20_Coverage[index / 4][index % 4];
     }
     float4 texel = Texture.Sample(Sampler, fs_TexCoord);
-    float alpha = (texel.w * fs_Color.w) * coverage;
+    float3 pixel = float3(gl_FragCoord.xy, 1.0f);
+    float2 clipUV = float2(dot(_20_ClipU.xyz, pixel), dot(_20_ClipV.xyz, pixel));
+    bool _169 = all(bool2(clipUV.x >= 0.0f.xx.x, clipUV.y >= 0.0f.xx.y));
+    bool _176;
+    if (_169)
+    {
+        _176 = all(bool2(clipUV.x <= 1.0f.xx.x, clipUV.y <= 1.0f.xx.y));
+    }
+    else
+    {
+        _176 = _169;
+    }
+    float _177;
+    if (_176)
+    {
+        _177 = _20_ClipU.w * Clip.Sample(Sampler, clipUV).x;
+    }
+    else
+    {
+        _177 = 0.0f;
+    }
+    float clipAlpha = _177;
+    float alpha = ((texel.w * fs_Color.w) * coverage) * clipAlpha;
     OutColor = float4(((texel * fs_Color) * alpha).xyz, alpha);
 }
 

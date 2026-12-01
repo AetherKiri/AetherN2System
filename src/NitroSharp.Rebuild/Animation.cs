@@ -15,7 +15,8 @@ internal enum AnimationKind
     BezierMove,
     Transition,
     Fade,
-    FrameSequence
+    FrameSequence,
+    Shake
 }
 
 internal abstract partial class Animation
@@ -276,6 +277,19 @@ internal abstract partial class Vector3Animation<TEntity> : PropertyAnimation<TE
         Vector3 delta = _endValue - _startValue;
         value = _startValue + delta * factor;
     }
+}
+
+internal sealed class ShakeAnimation(Vector2 start, Vector2 end, uint rate, TimeSpan duration, NsEaseFunction ease)
+    : AnimationWithDuration(duration, ease)
+{
+    internal Vector2 Start => start;
+    internal Vector2 End => end;
+    internal uint Rate => rate;
+    // A rate of 1000 plays the oscillation at full speed. Keep this offset
+    // separate from Move so ending or skipping a shake restores the exact pose.
+    internal Vector2 Offset => HasCompleted ? Vector2.Zero
+        : Vector2.Lerp(start, end, GetFactor(Progress, EaseFunction))
+            * MathF.Cos(Elapsed * (MathF.Tau * 15 / 1000) * (rate / 1000f));
 }
 
 internal sealed class MoveAnimation : Vector3Animation<RenderItem>

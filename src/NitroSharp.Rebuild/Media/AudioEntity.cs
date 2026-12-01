@@ -94,6 +94,9 @@ internal sealed partial class AudioEntity : Entity
             return false;
         switch (action)
         {
+            case NsEntityAction.DestroyWhenIdle:
+                RetireWhenIdle = true;
+                return true;
             case NsEntityAction.Start:
             case NsEntityAction.Play:
                 Play();
@@ -168,6 +171,8 @@ internal sealed partial class AudioEntity : Entity
     {
         UpdateSystemGain(ctx.VM);
         AdvanceVolume(ctx.DeltaTime);
+        if (RetireWhenIdle && !IsLocked && _fadeDuration == 0 && IsIdle)
+            World.DestroyEntity(this);
     }
 
     internal void UpdateSystemGain(NsScriptVM vm)

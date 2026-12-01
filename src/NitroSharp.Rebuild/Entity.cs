@@ -56,6 +56,7 @@ internal abstract class Entity : EntityScope, EntityInternal, SmallLookupListEnt
 
     public bool IsEnabled { get; private set; }
     public bool IsLocked { get; private set; }
+    internal bool RetireWhenIdle { get; set; }
     internal bool IsPendingDestruction { get; set; }
 
     public ref readonly SmallLookupList<EntityName, Entity> Children => ref _children;

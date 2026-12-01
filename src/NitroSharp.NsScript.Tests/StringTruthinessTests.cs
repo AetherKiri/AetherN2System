@@ -85,7 +85,7 @@ public sealed class StringTruthinessTests
     }
 
     [Fact]
-    public void NumericAndBooleanFlagsKeepTheirExistingRulesAndNullStaysUnsupported()
+    public void OmittedOptionsAndNullAreFalseInScriptConditions()
     {
         Execute("""
             chapter main {
@@ -103,8 +103,29 @@ public sealed class StringTruthinessTests
             }
             """);
         Assert.Null(ConstantValue.Null.AsBool());
-        var error = Assert.Throws<InvalidOperationException>(() => Execute("chapter main { $value = null; if (!$value) { } }"));
-        Assert.Contains("type 'Null'", error.Message);
+        Execute("chapter main { Check(); } function Check($optional) { assert(!$optional); assert(!($optional && true)); assert($optional || true); }");
+    }
+
+    [Fact]
+    public void QuotedTargetsSurviveNestedCallsAndSameNamedGlobals()
+    {
+        Execute("""
+            chapter main { Capture("old screen"); }
+            function Capture("target") {
+                Clobber();
+                assert("target" == "old screen");
+                assert($target == "temporary");
+                Nested("outer");
+                assert("target" == "old screen");
+            }
+            function Clobber() { $target = "temporary"; }
+            function Nested("target") {
+                if ("target" == "outer") {
+                    Nested("inner");
+                    assert("target" == "outer");
+                } else { assert("target" == "inner"); }
+            }
+            """);
     }
 
     private static TestBuiltins Execute(string source)

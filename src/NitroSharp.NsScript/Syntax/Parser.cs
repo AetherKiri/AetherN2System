@@ -263,8 +263,10 @@ namespace NitroSharp.NsScript.Syntax
                 {
                     case SyntaxTokenKind.Identifier:
                     case SyntaxTokenKind.StringLiteralOrQuotedIdentifier:
+                        bool quoted = _currentToken.Kind == SyntaxTokenKind.StringLiteralOrQuotedIdentifier
+                            && _currentToken.GetSigil() == SigilKind.None;
                         Spanned<string> identifier = ParseIdentifier();
-                        var parameter = new Parameter(identifier.Value, identifier.Span);
+                        var parameter = new Parameter(identifier.Value, identifier.Span, quoted);
                         _parameters.Add(parameter);
                         _parameterMap[parameter.Name] = parameter;
                         break;

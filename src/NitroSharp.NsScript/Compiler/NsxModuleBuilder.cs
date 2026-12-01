@@ -322,7 +322,7 @@ internal sealed class NsxModuleBuilder
                 rtiWriter.WriteByte((byte)function.Parameters.Length);
                 foreach (ParameterSymbol parameter in function.Parameters)
                 {
-                    rtiWriter.WriteLengthPrefixedUtf8String(parameter.Name);
+                    rtiWriter.WriteLengthPrefixedUtf8String(parameter.IsQuoted ? "\"" + parameter.Name + "\"" : parameter.Name);
                 }
             }
         }

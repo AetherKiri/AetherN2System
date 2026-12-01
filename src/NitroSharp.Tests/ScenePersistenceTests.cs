@@ -170,14 +170,18 @@ public sealed class DialogueSaveStateTests(FontContext fonts) : IClassFixture<Fo
             var process = new Process(EntityName.Parse("story"), null, font);
             var thread = new Thread(EntityName.Parse("main"), process, vm.CreateThread("story", "main")!.Value, true);
             var world = new World(process, thread);
+            using var profileJson = new MemoryStream("""
+                {"product.name":"test","product.displayName":"test","designResolution":"320x180",
+                 "icons.waitLine":"#0","icons.waitPage":"#0","icons.waitAuto":"#0","icons.backlogVoice":"#0"}
+                """u8.ToArray());
             var ctx = new GameContext
             {
-                Window = null!, Profile = null!, RenderContext = null!, Content = null!,
+                Window = null!, Profile = GameProfile.Read(profileJson), RenderContext = null!, Content = null!,
                 GlyphRasterizer = fonts.Rasterizer, AudioContext = null!, InputContext = null!, VM = vm,
                 World = world, RootLog = null!
             };
             var token = new DialogueBlockToken("box", "page", vm.GetSaveModule("story"), 0, 0);
-            var page = world.AddEntity(new DialoguePage(EntityName.Parse("page"), thread, 10, token, 160, 420, 28));
+            var page = world.AddEntity(new DialoguePage(EntityName.Parse("page"), thread, 10, token, 160, 420, 28, ctx.Profile.DialogueFontScale));
             page.Request(NsEntityAction.Enable);
             var layout = (TextLayout<NitroSharp.DesignPixel>)typeof(DialoguePage)
                 .GetField("_layout", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;

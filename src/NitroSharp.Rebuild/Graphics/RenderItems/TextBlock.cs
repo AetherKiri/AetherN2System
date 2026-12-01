@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using NitroSharp.Text;
+using NitroSharp.NsScript;
 
 namespace NitroSharp.Graphics;
 
@@ -31,6 +32,11 @@ internal sealed partial class TextBlock : RenderItem
         ctx.RequestGlyphs(_layout);
     }
 
+    // CreateText is laid out immediately and never appends to the dialogue log.
+    public override bool Request(NsEntityAction action)
+        => action is NsEntityAction.NoTextAnimation or NsEntityAction.NoBacklog
+            || base.Request(action);
+
     public override DesignSize GetSize(RenderContext ctx)
         => GetTextSize(_layout, _margin);
 
@@ -52,7 +58,7 @@ internal sealed partial class TextBlock : RenderItem
     {
         RenderContext render = ctx.RenderContext;
         render.Text.Render(render, render.MainBatch, _layout,
-            render.GetTransformMatrix(Transform, GetSize(render), useScaling: true, aligned: false),
+            render.GetTransformMatrix(VisualTransform, GetSize(render), useScaling: true, aligned: false),
             new Vector2(_margin.X, _margin.Y),
             new ScreenRectU(PointU<ScreenPixel>.Zero, render.RenderResolution), Color.A,
             verticalGlyphs: _verticalGlyphs);

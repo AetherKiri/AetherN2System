@@ -52,6 +52,7 @@ internal sealed class Thread : Entity, IVmThread
             _waitOperation = null;
             AdvanceScript(ctx.VM, ctx.Builtins);
         }
+        if (RetireWhenIdle && !IsLocked && _vmState.DoneExecuting) World?.DestroyEntity(this);
     }
 
     internal int AdvanceScript(NsScriptVM vm, BuiltInFunctions builtins, int sliceBudget = ScriptSlicesPerFrame)
@@ -77,6 +78,9 @@ internal sealed class Thread : Entity, IVmThread
     {
         switch (action)
         {
+            case NsEntityAction.DestroyWhenIdle when !IsMain:
+                RetireWhenIdle = true;
+                return true;
             case NsEntityAction.Stop:
             case NsEntityAction.Pause:
                 _isPaused = true;
@@ -218,7 +222,7 @@ internal sealed class Thread : Entity, IVmThread
             { Condition: WaitCondition.LegacyTransitionReady, ActionTargets: [LegacySceneTransition transition] }
                 => transition.IsCaptured || transition.IsPendingDestruction,
             {
-                Condition: WaitCondition.MoveCompleted or WaitCondition.FadeCompleted or WaitCondition.ZoomCompleted or WaitCondition.BezierMoveCompleted or WaitCondition.RotateCompleted or WaitCondition.TransitionCompleted,
+                Condition: WaitCondition.MoveCompleted or WaitCondition.FadeCompleted or WaitCondition.ZoomCompleted or WaitCondition.BezierMoveCompleted or WaitCondition.RotateCompleted or WaitCondition.TransitionCompleted or WaitCondition.ShakeCompleted,
                 EntityQuery: { } query
             } => HasAnimationCompleted(query, waitOperation.Condition),
             _ => false
@@ -244,6 +248,7 @@ internal sealed class Thread : Entity, IVmThread
             WaitCondition.MoveCompleted => AnimationKind.Move,
             WaitCondition.BezierMoveCompleted => AnimationKind.BezierMove,
             WaitCondition.RotateCompleted => AnimationKind.Rotate,
+            WaitCondition.ShakeCompleted => AnimationKind.Shake,
             WaitCondition.TransitionCompleted => AnimationKind.Transition,
             WaitCondition.FrameSequenceCompleted => AnimationKind.FrameSequence,
             _ => throw ThrowHelper.UnexpectedValueOf<WaitCondition>()
@@ -387,6 +392,7 @@ internal sealed class Thread : Entity, IVmThread
         MediaCompleted,
         EntityActionCompleted,
         LegacyTransitionReady,
+        ShakeCompleted,
     }
 
     internal record struct WaitOperation(WaitCondition Condition, EntityQuery? EntityQuery, TimeSpan? Deadline)
