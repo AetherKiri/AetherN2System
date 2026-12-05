@@ -368,15 +368,27 @@ internal ref struct Emitter
             // as a string literal, not as a built-in constant.
             // Reasoning: "Black" and "White" are sometimes used as entity names.
             // Update: also make an exception for regular function calls (see code above).
+            bool initializesArray = lookupResult.BuiltInFunction is BuiltInFunction.Array or BuiltInFunction.AssocArray;
             for (int i = 0; i < arguments.Length; i++)
             {
                 _suppressConstantLookup = i == 0
-                    || lookupResult.BuiltInFunction is BuiltInFunction.Array or BuiltInFunction.AssocArray
+                    || initializesArray
                     || lookupResult.BuiltInFunction == BuiltInFunction.VariableValue && i == 1
                     || lookupResult.BuiltInFunction == BuiltInFunction.CreateFrameAnimation && i == 6;
                 _suppressNameConstantLookup = _suppressConstantLookup;
-                EmitExpression(arguments[i]);
-                if (i == 0 && lookupResult.BuiltInFunction is BuiltInFunction.Array or BuiltInFunction.AssocArray)
+                Expression argument = arguments[i];
+                // Bare array labels are literal even when a global has the same name.
+                if (initializesArray && i > 0
+                    && argument is NameExpression { Sigil: SigilKind.None } label
+                    && _subroutine.LookupParameter(label.Name) is null)
+                {
+                    EmitLoadImm(ConstantValue.String(label.Name));
+                }
+                else
+                {
+                    EmitExpression(argument);
+                }
+                if (i == 0 && initializesArray)
                     EmitOpcode(Opcode.EnsureArray);
                 _suppressConstantLookup = suppressConstantLookup;
                 _suppressNameConstantLookup = suppressNameConstantLookup;

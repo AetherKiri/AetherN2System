@@ -46,6 +46,28 @@ public sealed class ArrayExecutionTests
     }
 
     [Fact]
+    public void BareArrayLabelsStayLiteralWhenAGlobalHasTheSameName()
+    {
+        Execute("""
+            chapter main {
+                $回想 = 17;
+                #available = true;
+                Array($menu, 回想);
+                AssocArray($menu, 回想);
+                SetMenuRow("gallery");
+                assert($menu[0] == "回想");
+                assert($menu[0][0] == "回想");
+                assert($menu[0][1] == "gallery");
+                assert($menu[0][2] == 17);
+                assert($menu[0][3] == true);
+            }
+            function SetMenuRow(label) {
+                Array($menu[回想], 回想, label, $回想, #available);
+            }
+            """);
+    }
+
+    [Fact]
     public void ArrayDrivenMenuCreatesAllSevenChoices()
     {
         var builtins = Execute("""
