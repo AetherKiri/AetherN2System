@@ -507,6 +507,12 @@ namespace NitroSharp.NsScript.Syntax
             }
         }
 
+        // Arithmetic operators at the same precedence bind from left to right.
+        internal static Precedence GetRightOperandPrecedence(Precedence precedence)
+            => precedence is Precedence.Additive or Precedence.Multiplicative
+                ? precedence + 1
+                : precedence;
+
         private Expression ParseSubExpression(Precedence minPrecedence)
         {
             Expression? leftOperand;
@@ -570,7 +576,7 @@ namespace NitroSharp.NsScript.Syntax
                 bool hasRightOperand = assignOpKind != AssignmentOperatorKind.Increment
                     && assignOpKind != AssignmentOperatorKind.Decrement;
                 Expression rightOperand = hasRightOperand
-                    ? ParseSubExpression(newPrecedence)
+                    ? ParseSubExpression(GetRightOperandPrecedence(newPrecedence))
                     : leftOperand;
 
                 var span = TextSpan.FromBounds(leftOperand.Span.Start, rightOperand.Span.End);
@@ -921,9 +927,12 @@ namespace NitroSharp.NsScript.Syntax
         private CallChapterStatement ParseCallChapterStatement()
         {
             SyntaxToken keyword = EatToken(SyntaxTokenKind.CallChapterKeyword);
-            Spanned<string> filePath = ConsumeTextUntil(tk => tk == SyntaxTokenKind.Semicolon);
+            Spanned<string> filePath = ConsumeTextUntil(tk => tk is SyntaxTokenKind.Semicolon or SyntaxTokenKind.Arrow);
+            Spanned<string>? chapter = TryEatToken(SyntaxTokenKind.Arrow)
+                ? ConsumeTextUntil(tk => tk == SyntaxTokenKind.Semicolon)
+                : null;
             EatStatementTerminator();
-            return new CallChapterStatement(filePath, SpanFrom(keyword));
+            return new CallChapterStatement(filePath, chapter, SpanFrom(keyword));
         }
 
         private CallSceneStatement ParseCallSceneStatement()
@@ -983,7 +992,7 @@ namespace NitroSharp.NsScript.Syntax
         {
             SyntaxTokenKind tk;
             int start = LexerPosition;
-            int end = 0;
+            int end = start;
             while ((tk = _currentToken.Kind) != SyntaxTokenKind.EndOfFile && !condition(tk))
             {
                 end = EatToken().TextSpan.End;

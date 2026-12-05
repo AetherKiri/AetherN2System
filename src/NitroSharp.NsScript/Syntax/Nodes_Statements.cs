@@ -207,13 +207,15 @@ public sealed class SelectSection : Statement
 
 public sealed class CallChapterStatement : Statement
 {
-    internal CallChapterStatement(Spanned<string> targetModule, TextSpan span)
+    internal CallChapterStatement(Spanned<string> targetModule, Spanned<string>? targetChapter, TextSpan span)
         : base(span)
     {
         TargetModule = targetModule;
+        TargetChapter = targetChapter;
     }
 
     public Spanned<string> TargetModule { get; }
+    public Spanned<string>? TargetChapter { get; }
     public override SyntaxNodeKind Kind => SyntaxNodeKind.CallChapterStatement;
 
     public override void Accept(SyntaxVisitor visitor)

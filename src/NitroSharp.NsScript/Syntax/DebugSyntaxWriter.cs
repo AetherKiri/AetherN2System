@@ -65,7 +65,9 @@ internal sealed class DebugSyntaxWriter(TextWriter textWriter)
             Parameter parameter => $"name=\"{parameter.Name}\"",
             Block block => $"statements={block.Statements.Length}",
             SelectSection section => $"label={section.Label.Value}",
-            CallChapterStatement callChapter => $"targetModule=\"{callChapter.TargetModule.Value}\"",
+            CallChapterStatement callChapter => callChapter.TargetChapter is { } chapterName
+                ? $"targetModule=\"{callChapter.TargetModule.Value}\" targetChapter=\"{chapterName.Value}\""
+                : $"targetModule=\"{callChapter.TargetModule.Value}\"",
             CallSceneStatement callScene => callScene.TargetModule is { } target
                 ? $"targetModule=\"{target.Value}\" targetScene=\"{callScene.TargetScene.Value}\""
                 : $"targetScene=\"{callScene.TargetScene.Value}\"",

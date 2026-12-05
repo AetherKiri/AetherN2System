@@ -385,9 +385,13 @@ internal ref struct Emitter
 
         if (isBuiltIn)
         {
-            EmitOpcode(Opcode.Dispatch);
+            bool wide = arguments.Length > byte.MaxValue;
+            EmitOpcode(wide ? Opcode.DispatchWide : Opcode.Dispatch);
             _code.WriteByte((byte)lookupResult.BuiltInFunction);
-            _code.WriteByte((byte)arguments.Length);
+            if (wide)
+                _code.WriteUInt16LE(checked((ushort)arguments.Length));
+            else
+                _code.WriteByte((byte)arguments.Length);
         }
         else
         {

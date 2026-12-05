@@ -774,8 +774,9 @@ public sealed class NsScriptVM
                     evalStack.Push(ConstantValue.BezierCurve(curve));
                     break;
                 case Opcode.Dispatch:
+                case Opcode.DispatchWide:
                     builtins.DialogueCallerModule = SceneCaller(ref thread);
-                    dispatchBuiltIn(ref program, ref thread);
+                    dispatchBuiltIn(ref program, ref thread, wide: opcode == Opcode.DispatchWide);
                     frame.ProgramCounter = program.Position;
                     return TickResult.Ok;
 
@@ -837,12 +838,12 @@ public sealed class NsScriptVM
             thread.EvalStack.Push(ref value);
         }
 
-        void dispatchBuiltIn(ref BytecodeStream program, ref NsScriptThreadState thread)
+        void dispatchBuiltIn(ref BytecodeStream program, ref NsScriptThreadState thread, bool wide)
         {
             ref CallFrame frame = ref thread.CurrentFrame;
             ref ValueStack<ConstantValue> evalStack = ref thread.EvalStack;
             var func = (BuiltInFunction)program.ReadByte();
-            int argCount = program.ReadByte();
+            int argCount = wide ? program.DecodeToken() : program.ReadByte();
             ReadOnlySpan<ConstantValue> args = evalStack.AsSpan(evalStack.Count - argCount, argCount);
             ConstantValue? result = null;
             switch (func)
