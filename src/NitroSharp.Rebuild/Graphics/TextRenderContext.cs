@@ -230,6 +230,7 @@ internal sealed class TextRenderContext : IDisposable
         Debug.Assert(_gpuTransforms.GetCachePosition(transformHandle) == glyphRunId);
 
         FontData fontData = GlyphRasterizer.GetFontData(run.Font);
+        VerticalMetrics metrics = verticalGlyphs ? fontData.GetVerticalMetrics(run.FontSize) : default;
         uint instanceBase = _gpuGlyphs.Count;
         DeviceBuffer? buffer = null;
         for (int i = 0; i < positionedGlyphs.Length; i++)
@@ -242,23 +243,23 @@ internal sealed class TextRenderContext : IDisposable
                 if (cachedGlyph.Kind == GlyphCacheEntryKind.Blank) { continue; }
                 TextureCacheItem glyphCacheItem = _textureCache.Get(cachedGlyph.TextureCacheHandle);
                 int transformId = glyphRunId;
-                if (verticalGlyphs && VerticalGlyphOrientation.IsUpright(glyph.Scalar))
+                if (verticalGlyphs && VerticalGlyphOrientation.NeedsTransform(glyph.Scalar))
                 {
                     GlyphDimensions dimensions = fontData.GetGlyphDimensions(glyph.Index, run.FontSize);
                     Matrix4x4 local = VerticalGlyphOrientation.GetLocalTransform(glyph.Scalar,
-                        glyph.Position, new Vector2(dimensions.Width, dimensions.Height), run.FontSize.ToFloat());
-                    Matrix4x4 upright = local * transform;
+                        glyph.Position, dimensions, run.FontSize.ToFloat(), metrics);
+                    Matrix4x4 glyphTransform = local * transform;
                     // The two quarter turns cancel, but their different pivots can
                     // leave a half-pixel offset that resamples the coverage bitmap.
                     const float tolerance = 0.0001f;
-                    if (MathF.Abs(upright.M11 - 1) < tolerance && MathF.Abs(upright.M22 - 1) < tolerance
-                        && MathF.Abs(upright.M12) < tolerance && MathF.Abs(upright.M21) < tolerance)
+                    if (MathF.Abs(glyphTransform.M11 - 1) < tolerance && MathF.Abs(glyphTransform.M22 - 1) < tolerance
+                        && MathF.Abs(glyphTransform.M12) < tolerance && MathF.Abs(glyphTransform.M21) < tolerance)
                     {
-                        Vector2 origin = Vector2.Transform(glyph.Position, upright);
-                        upright.M41 += MathF.Round(origin.X) - origin.X;
-                        upright.M42 += MathF.Round(origin.Y) - origin.Y;
+                        Vector2 origin = Vector2.Transform(glyph.Position, glyphTransform);
+                        glyphTransform.M41 += MathF.Round(origin.X) - origin.X;
+                        glyphTransform.M42 += MathF.Round(origin.Y) - origin.Y;
                     }
-                    var verticalTransform = new GpuTransform(upright);
+                    var verticalTransform = new GpuTransform(glyphTransform);
                     GpuCacheHandle colorHandle = _gpuGlyphRuns.Insert(ref gpuGlyphRun);
                     GpuCacheHandle verticalHandle = _gpuTransforms.Insert(ref verticalTransform);
                     transformId = _gpuGlyphRuns.GetCachePosition(colorHandle);
