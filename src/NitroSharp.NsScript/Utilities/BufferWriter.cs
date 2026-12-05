@@ -54,7 +54,7 @@ internal ref struct BufferWriter
         }
     }
 
-    public void WriteBytes(ReadOnlySpan<byte> bytes)
+    public void WriteBytes(scoped ReadOnlySpan<byte> bytes)
     {
         if (Free.Length < bytes.Length)
         {

@@ -9,6 +9,9 @@ internal static class NsxConstants
 {
     public const int NsxHeaderSize = 40;
     public const int TableHeaderSize = 8;
+    public const int SaveLayoutMarker = -1;
+    public const int SaveLayoutHashSize = 32;
+    public const int ChapterCallSize = sizeof(byte) + 2 * sizeof(ushort);
 
     public static ReadOnlySpan<byte> NsxMagic => "NSX\0"u8;
     public static ReadOnlySpan<byte> SubTableMarker => "SUB\0"u8;

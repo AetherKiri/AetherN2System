@@ -193,6 +193,11 @@ internal sealed class RoundtripSyntaxWriter(TextWriter textWriter)
         Write(SyntaxFacts.GetText(SyntaxTokenKind.CallChapterKeyword));
         WriteSpace();
         Write(callChapterStatement.TargetModule);
+        if (callChapterStatement.TargetChapter is { } chapter)
+        {
+            Write("->");
+            Write(chapter);
+        }
         Write(";");
         WriteLine();
     }
@@ -361,7 +366,7 @@ internal sealed class RoundtripSyntaxWriter(TextWriter textWriter)
         WriteSpace();
         Write(OperatorInfo.GetText(bin.OperatorKind.Value));
         WriteSpace();
-        WriteExpression(bin.Right, ownPrecedence);
+        WriteExpression(bin.Right, Parser.GetRightOperandPrecedence(ownPrecedence));
         if (needsParens) { Write(")"); }
     }
 

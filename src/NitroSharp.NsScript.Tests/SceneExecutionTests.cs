@@ -205,18 +205,23 @@ public sealed class SceneExecutionTests
                 CreateChoice("before");
                 call_scene episode.nss->entry;
                 CreateChoice("scene-returned");
+                call_chapter nss/episode.nss->initialize;
+                CreateChoice("initialize-returned");
                 call_chapter episode.nss;
                 CreateChoice("chapter-returned");
             }
             """, """
             chapter main { CreateChoice("chapter"); }
+            chapter initialize { CreateChoice("initialize"); }
             scene entry { CreateChoice("entry"); call_scene @->one; CreateChoice("entry-returned"); }
             scene one { call_scene @->two; CreateChoice("one-returned"); }
             scene two { call_scene @->three; CreateChoice("two-returned"); }
             scene three { call_scene @->four; CreateChoice("three-returned"); }
             scene four { CreateChoice("four"); return; CreateChoice("unreachable"); }
             """);
-        Assert.Equal(new[] { "before", "entry", "four", "three-returned", "two-returned", "one-returned", "entry-returned", "scene-returned", "chapter", "chapter-returned" }, script.Run().Choices);
+        Assert.Equal(new[] { "before", "entry", "four", "three-returned", "two-returned", "one-returned",
+            "entry-returned", "scene-returned", "initialize", "initialize-returned", "chapter", "chapter-returned" },
+            script.Run().Choices);
     }
 
     [Fact]

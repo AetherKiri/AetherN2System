@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 using MessagePack;
@@ -45,6 +46,28 @@ public sealed class ArrayExecutionTests
     }
 
     [Fact]
+    public void BareArrayLabelsStayLiteralWhenAGlobalHasTheSameName()
+    {
+        Execute("""
+            chapter main {
+                $回想 = 17;
+                #available = true;
+                Array($menu, 回想);
+                AssocArray($menu, 回想);
+                SetMenuRow("gallery");
+                assert($menu[0] == "回想");
+                assert($menu[0][0] == "回想");
+                assert($menu[0][1] == "gallery");
+                assert($menu[0][2] == 17);
+                assert($menu[0][3] == true);
+            }
+            function SetMenuRow(label) {
+                Array($menu[回想], 回想, label, $回想, #available);
+            }
+            """);
+    }
+
+    [Fact]
     public void ArrayDrivenMenuCreatesAllSevenChoices()
     {
         var builtins = Execute("""
@@ -69,6 +92,25 @@ public sealed class ArrayExecutionTests
             }
             """);
         Assert.Equal(new[] { "menu-resume", "menu-start", "menu-load", "menu-settings", "menu-gallery", "menu-quit", "menu-credits" }, builtins.Choices);
+    }
+
+    [Theory]
+    [InlineData(254)]
+    [InlineData(255)]
+    [InlineData(350)]
+    public void LargeArrayAndAliasListsKeepAllArguments(int count)
+    {
+        string items = string.Join(", ", Enumerable.Range(0, count).Select(i => $"\"entry{i}\""));
+        Execute($$"""
+            chapter main {
+                Array(#slots, {{items}});
+                AssocArray(#slots, {{items}});
+                assert(Count(#slots) == {{count}});
+                assert(#slots[0] == "entry0");
+                Array(#slots["entry{{count - 1}}"], 42);
+                assert(#slots[{{count - 1}}][0] == 42);
+            }
+            """);
     }
 
     [Fact]

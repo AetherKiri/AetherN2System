@@ -122,7 +122,6 @@ internal static unsafe class Exports
                 }
             GameProfile profile = ReadProfile(root, writable);
             profile.WritableDirectory = writable;
-            profile.SaveDataDirectory = SaveStorageLocation.Select(root, writable, profile.ProductName, profile.Name);
             ScreenSizeU size =
                 width == 0 && height == 0
                     ? profile.DesignResolution.Convert(Scale<DesignPixel, ScreenPixel>.Identity)
@@ -197,7 +196,7 @@ internal static unsafe class Exports
         builder.Default("dev.contentRoot", ".");
         builder.Default("dev.scriptRoot", "nss");
         builder.ResolveContentRoot(root);
-        PreparePackedScripts(builder, root, writable);
+        bool horizontal = PreparePackedScripts(builder, root, writable);
         builder.AddAutomaticMounts(builder.EffectiveString("dev.contentRoot") ?? root);
         using MemoryStream stream = new(builder.Bytes());
         GameProfile profile = GameProfile.Read(stream);
@@ -210,6 +209,9 @@ internal static unsafe class Exports
             throw new NotSupportedException(
                 $"N2 startup script is unavailable: {startup}. Packed/encrypted script archives need extraction or a game-specific profile; automatic commercial-game compatibility is not implemented."
             );
+        // Checkpoints refer to script hashes and bytecode positions.
+        string saveProfile = horizontal ? profile.Name + "\0muramasa-horizontal" : profile.Name;
+        profile.SaveDataDirectory = SaveStorageLocation.Select(root, writable, profile.ProductName, saveProfile);
         return profile;
     }
 
@@ -297,7 +299,7 @@ internal static unsafe class Exports
         return reader.ReadUInt32() == 100;
     }
 
-    private static void PreparePackedScripts(
+    private static bool PreparePackedScripts(
         JsonObjectBuilder builder,
         string root,
         string writable
@@ -307,23 +309,29 @@ internal static unsafe class Exports
         string scriptRoot = builder.EffectiveString("dev.scriptRoot") ?? "nss";
         string startup = builder.EffectiveString("startupScript") ?? "boot.nss";
         if (File.Exists(Path.Combine(content, scriptRoot, startup)))
-            return;
+            return false;
         string? archivePath = FindFile(content, "nss.npa");
         if (archivePath is null)
-            return;
+            return false;
+        string? patchPath = FindFile(root, "Muramasa_chs.exe") is not null
+            ? FindFile(root, "Horizontal.dll") : null;
+        string workingDirectory = Path.Combine(writable, "scripts-" + Guid.NewGuid().ToString("N"));
+        using var input = patchPath is null ? File.OpenRead(archivePath)
+            : MuramasaHorizontalPatch.OpenScripts(patchPath, workingDirectory);
         using var mapped = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateFromFile(
-            archivePath,
-            FileMode.Open,
+            input,
             null,
             0,
-            System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read
+            System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read,
+            HandleInheritability.None,
+            leaveOpen: true
         );
         using NitroSharp.Content.NpaFile archive = NitroSharp.Content.NpaFile.TryLoad(
             mapped,
             Encoding.GetEncoding(builder.EffectiveString("dev.archiveEncoding") ?? "shift-jis"),
             builder.EffectiveString("dev.npaScheme")
         ) ?? throw new InvalidDataException("nss.npa has an unsupported signature.");
-        string cache = Path.Combine(writable, "scripts-" + Guid.NewGuid().ToString("N"), "nss");
+        string cache = Path.Combine(workingDirectory, "nss");
         Directory.CreateDirectory(cache);
         long total = 0;
         foreach (string name in archive.FileNames)
@@ -348,7 +356,7 @@ internal static unsafe class Exports
             source.CopyTo(target);
         }
         builder.SetEffective("dev.scriptRoot", cache);
-        builder.AddAutomaticMounts(content);
+        return patchPath is not null;
     }
 
     private static int With(nint handle, Action<Instance> action, bool fatal = false)

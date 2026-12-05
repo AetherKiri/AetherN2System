@@ -104,6 +104,27 @@ public sealed class DynamicValueExecutionTests
     }
 
     [Fact]
+    public void VariableValueReadsFlagNamedByAnArrayEntry()
+    {
+        Execute("""
+            chapter main {
+                #unlocked = true;
+                $unlocked = false;
+                #locked = false;
+                Array(#tracks, "first", "second");
+                AssocArray(#tracks, "first", "second");
+                Array(#tracks[first], "BGM", "unlocked");
+                Array(#tracks[second], "BGM", "locked");
+                $name = #tracks[0];
+                assert(VariableValue(#tracks[$name][1]));
+                $name = #tracks[1];
+                assert(!VariableValue(#tracks[$name][1]));
+                assert(!VariableValue("missingTrackFlag"));
+            }
+            """);
+    }
+
+    [Fact]
     public void DynamicSystemGlobalsRefreshRetainedLookupAndAudioSettings()
     {
         TestBuiltins builtins = Execute("""

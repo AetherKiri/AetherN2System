@@ -15,6 +15,10 @@ internal sealed class NsxModuleBuilder
     private readonly TokenMap<string> _stringHeap;
     private ArrayBuilder<SourceMapping> _sourceMappings = new(initialCapacity: 1024);
     private readonly List<(CodeOffset Offset, byte ArgumentCount)> _partialCalls = [];
+    private readonly List<(CodeOffset Offset, string Name)> _globalOperands = [];
+    private readonly List<CodeOffset> _legacyChapterInsertions = [];
+    private readonly List<BytecodeSpan> _legacyReorderedExpressions = [];
+    private CodeOffset _firstLegacyLayoutChange = int.MaxValue;
 
     public NsxModuleBuilder(EmitContext emitContext, SourceFileSymbol sourceFile)
     {
@@ -72,6 +76,22 @@ internal sealed class NsxModuleBuilder
 
     // Keep executable offsets intact so checkpoints made before this metadata still resume.
     public void AddPartialCall(CodeOffset offset, byte argumentCount) => _partialCalls.Add((offset, argumentCount));
+
+    public void AddGlobalOperand(CodeOffset offset, string name) => _globalOperands.Add((offset, name));
+
+    public void MarkLegacyLayoutChange(CodeOffset offset)
+        => _firstLegacyLayoutChange = Math.Min(_firstLegacyLayoutChange, offset);
+
+    public void AddLegacyChapterInsertion(CodeOffset offset) => _legacyChapterInsertions.Add(offset);
+
+    public void AddLegacyReorderedExpression(CodeOffset start, CodeOffset end)
+    {
+        // A chain keeps its byte length, but the operands on the saved stack
+        // can differ until the entire expression completes.
+        while (_legacyReorderedExpressions.Count > 0 && _legacyReorderedExpressions[^1].Start >= start)
+            _legacyReorderedExpressions.RemoveAt(_legacyReorderedExpressions.Count - 1);
+        _legacyReorderedExpressions.Add(new BytecodeSpan(start, end - start));
+    }
 
     public void Emit(Stream outputStream)
     {
@@ -150,7 +170,9 @@ internal sealed class NsxModuleBuilder
         FileOffset dbgTableOffset = stringTableOffset  + stringTableSize;
         const int dbgEntrySize = 4 * sizeof(int);
         int dbgTableSize = NsxConstants.TableHeaderSize + SourceMappings.Length * dbgEntrySize + 6;
-        dbgTableSize += _partialCalls.Count * (sizeof(int) + sizeof(byte));
+        dbgTableSize += 4 * sizeof(int) + NsxConstants.SaveLayoutHashSize
+            + _legacyChapterInsertions.Count * sizeof(int) + _legacyReorderedExpressions.Count * 2 * sizeof(int)
+            + _partialCalls.Count * (sizeof(int) + sizeof(byte));
         FileOffset codeSectionStart = dbgTableOffset + dbgTableSize;
 
         // Build the subroutine offset table (SUB)
@@ -184,6 +206,30 @@ internal sealed class NsxModuleBuilder
         Span<byte> strTableHeader = stackalloc byte[NsxConstants.TableHeaderSize];
         fillTableHeader(strTableHeader, NsxConstants.StringTableMarker, strTableWriter.Position);
 
+        // A cold compilation may allocate different slots for the same globals.
+        // Hash the instructions with global names in place of the allocated slots.
+        using var layoutBuffer = PooledBuffer<byte>.Allocate(codeWriter.Position);
+        var layout = new BufferWriter(layoutBuffer);
+        writeLayoutSection(ref layout, codeWriter.Written);
+        layout.WriteInt32LE(_globalOperands.Count);
+        foreach ((CodeOffset offset, string name) in _globalOperands)
+        {
+            layout.Written.Slice(sizeof(int) + offset, sizeof(ushort)).Clear();
+            layout.WriteInt32LE(offset);
+            layout.WriteLengthPrefixedUtf8String(name);
+        }
+        writeLayoutSection(ref layout, subWriter.Written);
+        writeLayoutSection(ref layout, rtiOffsetWriter.Written);
+        writeLayoutSection(ref layout, rtiWriter.Written);
+        writeLayoutSection(ref layout, impTableWriter.Written);
+        writeLayoutSection(ref layout, stringWriter.Written);
+        foreach ((CodeOffset offset, byte argumentCount) in _partialCalls)
+        {
+            layout.WriteInt32LE(offset);
+            layout.WriteByte(argumentCount);
+        }
+        byte[] saveLayoutHash = CacheNameHash.HashData(layout.Written);
+
         // Build the debug table (DBG)
         using var dbgTable = PooledBuffer<byte>.Allocate(dbgTableSize);
         var dbgWriter = new BufferWriter(dbgTable);
@@ -199,6 +245,17 @@ internal sealed class NsxModuleBuilder
         }
 
         dbgWriter.WriteBytes(NsxConstants.TableEndMarker);
+        dbgWriter.WriteInt32LE(NsxConstants.SaveLayoutMarker);
+        dbgWriter.WriteInt32LE(_firstLegacyLayoutChange);
+        dbgWriter.WriteBytes(saveLayoutHash);
+        dbgWriter.WriteInt32LE(_legacyChapterInsertions.Count);
+        foreach (CodeOffset offset in _legacyChapterInsertions) dbgWriter.WriteInt32LE(offset);
+        dbgWriter.WriteInt32LE(_legacyReorderedExpressions.Count);
+        foreach (BytecodeSpan expression in _legacyReorderedExpressions)
+        {
+            dbgWriter.WriteInt32LE(expression.Start);
+            dbgWriter.WriteInt32LE(expression.End);
+        }
         foreach (var (offset, argumentCount) in _partialCalls)
         {
             dbgWriter.WriteInt32LE(offset);
@@ -245,6 +302,12 @@ internal sealed class NsxModuleBuilder
         outputStream.Write(codeWriter.Written);
         outputStream.Write(stringWriter.Written);
         return;
+
+        static void writeLayoutSection(ref BufferWriter layout, scoped ReadOnlySpan<byte> bytes)
+        {
+            layout.WriteInt32LE(bytes.Length);
+            layout.WriteBytes(bytes);
+        }
 
         static void fillTableHeader(Span<byte> buffer, ReadOnlySpan<byte> tableMarker, int tableSize)
         {
