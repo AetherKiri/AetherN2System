@@ -338,9 +338,22 @@ internal sealed partial class Builtins : BuiltInFunctions
         {
             uint maxWidth = width.Value is { } w ? (uint)Math.Max(0, w) : uint.MaxValue;
             uint maxHeight = height.Value is { } h ? (uint)Math.Max(0, h) : uint.MaxValue;
+            FontSettings font = _world.CurrentProcess.FontSettings;
+            var margin = new Vector4(0, 15, 34, 28);
+            if (_ctx.Profile.NpaScheme == "muramasa" && CurrentModule.Name is "sys_save" or "sys_load"
+                && parent?.Name.Value is "MouseOver" or "MouseClick"
+                && name.Value is "date" or "tm" or "cmt" or "cpt")
+            {
+                // The save panels already place their text next to the frame edges.
+                margin.Y = 3;
+                if (name.Value is "cmt" or "cpt")
+                {
+                    // The light panel provides contrast for solid dark glyphs.
+                    font = font with { DefaultOutlineColor = null };
+                }
+            }
             _world.AddEntity(new TextBlock(name, parent, priority, markup, _ctx.RenderContext.Text,
-                new DesignSizeU(maxWidth, maxHeight), _world.CurrentProcess.FontSettings,
-                new Vector4(0, 15, 34, 28)))
+                new DesignSizeU(maxWidth, maxHeight), font, margin))
                 .WithPosition(_ctx.RenderContext, x, y);
         }
     }

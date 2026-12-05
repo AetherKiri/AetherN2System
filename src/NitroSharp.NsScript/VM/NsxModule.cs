@@ -80,6 +80,10 @@ public sealed class NsxModule
     internal string[] SourceScopes { get; set; } = [];
     internal IReadOnlyDictionary<string, NsxModule>? ScopedModules { get; set; }
     internal Dictionary<CodeOffset, byte>? PartialCalls { get; private init; }
+    internal byte[]? SaveLayoutHash { get; private init; }
+    internal CodeOffset FirstLegacyLayoutChange { get; private init; }
+    internal CodeOffset[] LegacyChapterInsertions { get; private init; } = [];
+    internal BytecodeSpan[] LegacyReorderedExpressions { get; private init; } = [];
     public string[] Imports { get; }
     public DateTimeOffset SourceModificationTime { get; }
     public ReadOnlySpan<byte> Code => _codeSection;
@@ -264,8 +268,49 @@ public sealed class NsxModule
         }
 
         Dictionary<CodeOffset, byte>? partialCalls = null;
-        if (reader.Consume(NsxConstants.TableEndMarker.Length).SequenceEqual(NsxConstants.TableEndMarker)
-            && !reader.Unconsumed.IsEmpty)
+        byte[]? saveLayoutHash = null;
+        CodeOffset firstLegacyLayoutChange = int.MaxValue;
+        CodeOffset[] legacyChapterInsertions = [];
+        BytecodeSpan[] legacyReorderedExpressions = [];
+        bool hasDebugTrailer = reader.Consume(NsxConstants.TableEndMarker.Length).SequenceEqual(NsxConstants.TableEndMarker);
+        if (hasDebugTrailer && reader.Unconsumed.Length >= sizeof(int)
+            && BinaryPrimitives.ReadInt32LittleEndian(reader.Unconsumed) == NsxConstants.SaveLayoutMarker)
+        {
+            reader.Position += sizeof(int);
+            firstLegacyLayoutChange = reader.ReadInt32LE();
+            if (firstLegacyLayoutChange != int.MaxValue && (uint)firstLegacyLayoutChange >= (uint)codeSectionBytes.Length)
+                throw new InvalidDataException("Invalid NSX save layout metadata.");
+            saveLayoutHash = reader.Consume(NsxConstants.SaveLayoutHashSize).ToArray();
+            int chapterCount = reader.ReadInt32LE();
+            if ((uint)chapterCount > (uint)(reader.Unconsumed.Length / sizeof(int)))
+                throw new InvalidDataException("Invalid NSX save layout metadata.");
+            legacyChapterInsertions = new CodeOffset[chapterCount];
+            CodeOffset previousEnd = 0;
+            for (int i = 0; i < chapterCount; i++)
+            {
+                CodeOffset offset = reader.ReadInt32LE();
+                if (offset < previousEnd || offset > codeSectionBytes.Length - NsxConstants.ChapterCallSize
+                    || (Opcode)codeSectionBytes[offset] != Opcode.CallChapter)
+                    throw new InvalidDataException("Invalid NSX save layout metadata.");
+                legacyChapterInsertions[i] = offset;
+                previousEnd = offset + NsxConstants.ChapterCallSize;
+            }
+            int expressionCount = reader.ReadInt32LE();
+            if ((uint)expressionCount > (uint)(reader.Unconsumed.Length / (2 * sizeof(int))))
+                throw new InvalidDataException("Invalid NSX save layout metadata.");
+            legacyReorderedExpressions = new BytecodeSpan[expressionCount];
+            previousEnd = 0;
+            for (int i = 0; i < expressionCount; i++)
+            {
+                CodeOffset start = reader.ReadInt32LE();
+                CodeOffset end = reader.ReadInt32LE();
+                if (start < previousEnd || end <= start || end > codeSectionBytes.Length)
+                    throw new InvalidDataException("Invalid NSX save layout metadata.");
+                legacyReorderedExpressions[i] = new BytecodeSpan(start, end - start);
+                previousEnd = end;
+            }
+        }
+        if (hasDebugTrailer && !reader.Unconsumed.IsEmpty)
         {
             const int recordSize = sizeof(int) + sizeof(byte);
             if (reader.Unconsumed.Length % recordSize != 0)
@@ -293,7 +338,14 @@ public sealed class NsxModule
             sourceMappings,
             codeSectionBytes,
             stringHeapOffset
-        ) { PartialCalls = partialCalls };
+        )
+        {
+            PartialCalls = partialCalls,
+            SaveLayoutHash = saveLayoutHash,
+            FirstLegacyLayoutChange = firstLegacyLayoutChange,
+            LegacyChapterInsertions = legacyChapterInsertions,
+            LegacyReorderedExpressions = legacyReorderedExpressions
+        };
 
         static unsafe void assertMarker(ref TableHeader header, ReadOnlySpan<byte> expected)
         {

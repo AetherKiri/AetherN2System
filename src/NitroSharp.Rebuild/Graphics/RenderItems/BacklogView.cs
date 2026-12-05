@@ -23,6 +23,10 @@ internal sealed class BacklogView(EntityName name, Entity? parent, int priority,
 
     public override DesignSize GetSize(RenderContext ctx) => ctx.DesignResolution.ToFloatSize();
 
+    // The backlog draws independently of sprite fades. Authored menus hide their
+    // controls by name wildcard after registering this view.
+    public override void Fade(float dstOpacity, TimeSpan duration, NsEaseFunction easeFunction) { }
+
     public bool Scroll(NsEntityAction action)
     {
         int delta = action switch

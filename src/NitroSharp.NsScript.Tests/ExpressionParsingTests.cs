@@ -124,6 +124,28 @@ public class ExpressionParsingTests
         TestBinary(BinaryOperatorKind.Remainder);
     }
 
+    [Theory]
+    [InlineData("$slot - $columnEnd - 1", BinaryOperatorKind.Subtract)]
+    [InlineData("$count / $pageSize * 2", BinaryOperatorKind.Multiply)]
+    public void ChainedArithmeticGroupsFromLeft(string source, BinaryOperatorKind outerOperator)
+    {
+        var expression = Assert.IsType<BinaryExpression>(SyntaxTree.ParseExpression(source).Root);
+        Assert.Equal(outerOperator, expression.OperatorKind.Value);
+        Assert.IsType<BinaryExpression>(expression.Left);
+        Assert.IsType<LiteralExpression>(expression.Right);
+    }
+
+    [Fact]
+    public void RoundtripPreservesExplicitRightGrouping()
+    {
+        var expression = SyntaxTree.ParseExpression("$slot - ($columnEnd - 1)").Root;
+        using var text = new System.IO.StringWriter();
+        expression.Dump(text, SyntaxDumpFormat.RoundtripText);
+        var reparsed = Assert.IsType<BinaryExpression>(SyntaxTree.ParseExpression(text.ToString()).Root);
+        Assert.IsType<NameExpression>(reparsed.Left);
+        Assert.IsType<BinaryExpression>(reparsed.Right);
+    }
+
     [Fact]
     public void ParseAssignmentOperators()
     {

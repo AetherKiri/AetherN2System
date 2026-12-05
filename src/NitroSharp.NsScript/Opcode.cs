@@ -42,10 +42,11 @@ public enum Opcode : byte
     Dispatch = 0x33,        // <byte function> <byte argCount>
     Call = 0x34,            // <ushort subroutine>
     CallFar = 0x35,         // <ushort module> <ushort subroutine>
-    CallChapter = 0x36,     // <ushort module>
+    CallChapter = 0x36,     // <ushort module> <ushort chapter>
     CallScene = 0x37,       // <ushort module> <ushort scene>
     Return = 0x38,          // <>
     CallSceneDynamic = 0x39, // <> target path on the evaluation stack
+    DispatchWide = 0x3A,  // <byte function> <ushort argCount>
 
     SelectLoopStart = 0x40, // <>
     IsPressed = 0x41,       // <ushort token>

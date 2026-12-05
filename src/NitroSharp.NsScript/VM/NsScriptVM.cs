@@ -207,7 +207,9 @@ public sealed class NsScriptVM
         writer.Write(hash);
     }
 
-    public NsxModule ReadSaveModule(BinaryReader reader)
+    public NsxModule ReadSaveModule(BinaryReader reader) => ReadSaveModule(reader, out _);
+
+    private NsxModule ReadSaveModule(BinaryReader reader, out bool source)
     {
         string name = ReadSaveName(reader);
         int count = ReadSaveCount(reader, 256);
@@ -215,9 +217,9 @@ public sealed class NsScriptVM
         for (int i = 0; i < count; i++)
         {
             scopes[i] = ReadSaveName(reader);
-            VerifySaveHash(reader, HashSaveSource(scopes[i]));
+            VerifySaveHash(reader, HashSaveSource(scopes[i]), "The saved script scope has changed.");
         }
-        bool source = reader.ReadBoolean();
+        source = reader.ReadBoolean();
         byte[] hash = reader.ReadBytes(32);
         if (hash.Length != 32) throw new EndOfStreamException();
         NsxModule result;
@@ -256,12 +258,15 @@ public sealed class NsScriptVM
         return CacheNameHash.HashData(Encoding.UTF8.GetBytes(mapping.GetSourceText(name).Source));
     }
 
-    private static void VerifySaveHash(BinaryReader reader, byte[] actual)
+    private static void VerifySaveHash(BinaryReader reader, byte[] actual, string mismatchMessage)
     {
         byte[] saved = reader.ReadBytes(32);
         if (saved.Length != 32) throw new EndOfStreamException();
-        if (!saved.AsSpan().SequenceEqual(actual)) throw new InvalidDataException("The saved script scope has changed.");
+        if (!saved.AsSpan().SequenceEqual(actual)) throw new InvalidDataException(mismatchMessage);
     }
+
+    private static byte[] GetSaveLayoutHash(NsxModule module)
+        => module.SaveLayoutHash ?? CacheNameHash.HashData(module.Code);
 
     private static string ReadSaveName(BinaryReader reader)
     {
@@ -270,14 +275,14 @@ public sealed class NsScriptVM
         return name;
     }
 
-    // Saves retain bytecode offsets, so callers must verify the game/save format before restoring.
     public void WriteThreadState(BinaryWriter writer, in NsScriptThreadState state)
     {
-        writer.Write(2);
+        writer.Write(3);
         writer.Write(state.CallFrameStack.Count);
         foreach (CallFrame frame in state.CallFrameStack.AsSpan())
         {
             WriteSaveModule(writer, frame.Module);
+            writer.Write(GetSaveLayoutHash(frame.Module));
             writer.Write(frame.SubroutineIndex);
             writer.Write(frame.ProgramCounter);
             writer.Write(frame.EndPosition.HasValue);
@@ -324,7 +329,7 @@ public sealed class NsScriptVM
     public NsScriptThreadState ReadThreadState(BinaryReader reader)
     {
         int version = reader.ReadInt32();
-        if (version is not (1 or 2)) throw new InvalidDataException("Unsupported VM thread save version.");
+        if (version is not (1 or 2 or 3)) throw new InvalidDataException("Unsupported VM thread save version.");
         var state = new NsScriptThreadState
         {
             CallFrameStack = new ValueStack<CallFrame>(4),
@@ -333,13 +338,36 @@ public sealed class NsScriptVM
         int frames = ReadSaveCount(reader, 4096);
         for (int i = 0; i < frames; i++)
         {
-            NsxModule module = ReadSaveModule(reader);
+            NsxModule module = ReadSaveModule(reader, out bool source);
+            if (version == 3)
+                VerifySaveHash(reader, GetSaveLayoutHash(module), $"The saved bytecode layout for '{module.Name}' has changed.");
             ushort subroutine = reader.ReadUInt16();
             Subroutine routine;
             try { routine = module.GetSubroutine(subroutine); }
             catch (IndexOutOfRangeException exception) { throw new InvalidDataException("Invalid saved subroutine.", exception); }
             int pc = reader.ReadInt32();
             int? end = reader.ReadBoolean() ? reader.ReadInt32() : null;
+            if (version < 3 && source)
+            {
+                if (version == 1)
+                {
+                    // Format 1 predates named chapter calls. Move the resume point
+                    // past insertions at the old PC to retain its continuation.
+                    pc = MapLegacyChapterPosition(module, pc);
+                    if (end is { } savedEnd) end = MapLegacyChapterPosition(module, savedEnd);
+                }
+
+                // Format 2 was used by both compilers. Offsets affected by a
+                // named chapter insertion can refer to different instructions.
+                int lastPosition = end ?? pc;
+                if (module.SaveLayoutHash is null || lastPosition >= module.FirstLegacyLayoutChange
+                    || (version == 2 && module.LegacyChapterInsertions.Length > 0
+                        && lastPosition >= module.LegacyChapterInsertions[0])
+                    || module.LegacyReorderedExpressions.Any(expression =>
+                        (pc > expression.Start && pc < expression.End)
+                        || (lastPosition > expression.Start && lastPosition < expression.End)))
+                    throw new InvalidDataException($"The older save cannot verify the bytecode position in '{module.Name}'.");
+            }
             if (pc < routine.BytecodeStart || pc > module.Code.Length || (pc == module.Code.Length && end != pc)
                 || end is { } limit && (limit < pc || limit > module.Code.Length))
                 throw new InvalidDataException("Invalid saved bytecode position.");
@@ -387,6 +415,18 @@ public sealed class NsScriptVM
         if (curve.Type != BuiltInType.BezierCurve) throw new InvalidDataException("Invalid saved curve state.");
         RestoreTransientSaveState(curve.AsBezierCurve()!.Value);
         return state;
+    }
+
+    private static int MapLegacyChapterPosition(NsxModule module, int position)
+    {
+        foreach (CodeOffset insertion in module.LegacyChapterInsertions)
+        {
+            if (position < insertion) break;
+            if (position > module.Code.Length - NsxConstants.ChapterCallSize)
+                throw new InvalidDataException("Invalid saved bytecode position.");
+            position += NsxConstants.ChapterCallSize;
+        }
+        return position;
     }
 
     public CompositeBezier CaptureTransientSaveState() => new(_bezierSegmentStack.ToImmutableArray());
@@ -774,8 +814,9 @@ public sealed class NsScriptVM
                     evalStack.Push(ConstantValue.BezierCurve(curve));
                     break;
                 case Opcode.Dispatch:
+                case Opcode.DispatchWide:
                     builtins.DialogueCallerModule = SceneCaller(ref thread);
-                    dispatchBuiltIn(ref program, ref thread);
+                    dispatchBuiltIn(ref program, ref thread, wide: opcode == Opcode.DispatchWide);
                     frame.ProgramCounter = program.Position;
                     return TickResult.Ok;
 
@@ -837,12 +878,12 @@ public sealed class NsScriptVM
             thread.EvalStack.Push(ref value);
         }
 
-        void dispatchBuiltIn(ref BytecodeStream program, ref NsScriptThreadState thread)
+        void dispatchBuiltIn(ref BytecodeStream program, ref NsScriptThreadState thread, bool wide)
         {
             ref CallFrame frame = ref thread.CurrentFrame;
             ref ValueStack<ConstantValue> evalStack = ref thread.EvalStack;
             var func = (BuiltInFunction)program.ReadByte();
-            int argCount = program.ReadByte();
+            int argCount = wide ? program.DecodeToken() : program.ReadByte();
             ReadOnlySpan<ConstantValue> args = evalStack.AsSpan(evalStack.Count - argCount, argCount);
             ConstantValue? result = null;
             switch (func)
@@ -937,11 +978,23 @@ public sealed class NsScriptVM
 
     private ConstantValue VariableValue(ReadOnlySpan<ConstantValue> arguments)
     {
-        if (arguments.Length is < 2 or > 3)
-            throw new ArgumentException("VariableValue requires a sigil, path, and optional value.");
-        string sigil = arguments[0].ConvertToString();
-        bool flag = sigil switch { "#" => true, "$" => false, _ => throw new ArgumentException("Invalid global sigil.") };
-        string path = arguments[1].ConvertToString();
+        if (arguments.Length is < 1 or > 3)
+            throw new ArgumentException("VariableValue requires a flag path or a sigil, path, and optional value.");
+
+        // The one-argument form reads a flag using its evaluated name.
+        bool flag = true;
+        if (arguments.Length > 1)
+        {
+            flag = arguments[0].ConvertToString() switch
+            {
+                "#" => true,
+                "$" => false,
+                _ => throw new ArgumentException("Invalid global sigil.")
+            };
+            arguments = arguments[1..];
+        }
+
+        string path = arguments[0].ConvertToString();
         int firstBracket = path.IndexOf('[');
         string name = firstBracket >= 0 ? path[..firstBracket] : path;
         if (name.Length == 0 || name.Contains(']') || name.Contains('$') || name.Contains('#'))
@@ -958,7 +1011,7 @@ public sealed class NsScriptVM
             keys.Add(ConstantValue.String(key));
             position = close + 1;
         }
-        bool setter = arguments.Length == 3;
+        bool setter = arguments.Length == 2;
         var lookup = flag ? GlobalsLookup.Flags : GlobalsLookup.Variables;
         if (!lookup.TryGetValue(name, out int slot))
         {
@@ -972,14 +1025,14 @@ public sealed class NsScriptVM
         {
             if (setter)
             {
-                if (root.Array is { } array) { array.Scalar = arguments[2].Scalar; root = array.Value; }
-                else root = arguments[2];
+                if (root.Array is { } array) { array.Scalar = arguments[1].Scalar; root = array.Value; }
+                else root = arguments[1];
             }
             return root;
         }
         NsArray node = EnsureArray(root.WithSlot((short)(flag ? -slot - 2 : slot)));
         foreach (ConstantValue key in keys) node = node.Get(key);
-        if (setter) node.Scalar = arguments[2].Scalar;
+        if (setter) node.Scalar = arguments[1].Scalar;
         return node.Value;
     }
 

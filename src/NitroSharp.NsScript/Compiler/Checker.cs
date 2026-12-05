@@ -117,10 +117,13 @@ namespace NitroSharp.NsScript.Compiler
                 return null;
             }
 
-            ChapterSymbol? chapter = targetModule.LookupChapter("main");
+            ChapterSymbol? chapter = targetModule.LookupChapter(callChapterStmt.TargetChapter?.Value ?? "main");
             if (chapter is null)
             {
-                Report(callChapterStmt, targetName.Span, DiagnosticId.ChapterMainNotFound);
+                if (callChapterStmt.TargetChapter is { } chapterName)
+                    ReportUnresolvedIdentifier(callChapterStmt, chapterName);
+                else
+                    Report(callChapterStmt, targetName.Span, DiagnosticId.ChapterMainNotFound);
             }
             return chapter;
         }
