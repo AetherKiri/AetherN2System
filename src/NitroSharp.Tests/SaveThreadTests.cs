@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 using MessagePack;
@@ -141,7 +142,7 @@ public sealed class SaveThreadTests
                 assert($seen == 7);
             }
             function SharedHelper() { $seen = 7; }
-            """, new Dictionary<string, string> { ["episode.nss"] = "scene entry { SharedHelper(); }" });
+            """, new Dictionary<string, string> { ["episode.nss"] = "scene entry { #scoped_flag = true; SharedHelper(); }" });
         var vm = script.CreateVm();
         var state = vm.CreateThread("test", "main")!.Value;
         var builtins = new TestBuiltins();
@@ -151,10 +152,12 @@ public sealed class SaveThreadTests
         using var bytes = new MemoryStream();
         using (var writer = new BinaryWriter(bytes, Encoding.UTF8, leaveOpen: true)) vm.WriteThreadState(writer, state);
         var restored = script.CreateVm();
+        restored.SetHostFlag("new_dynamic_flag", ConstantValue.True);
         RestoreGlobals(restored, globals);
         bytes.Position = 0;
         using var reader = new BinaryReader(bytes, Encoding.UTF8, leaveOpen: true);
         state = restored.ReadThreadState(reader);
+        Assert.NotEqual(vm.GlobalsLookup.Flags["scoped_flag"], restored.GlobalsLookup.Flags["scoped_flag"]);
         for (int i = 0; i < 100 && !state.DoneExecuting; i++) restored.Tick(ref state, builtins);
         Assert.True(state.DoneExecuting);
         Assert.Equal(1, builtins.Assertions);
@@ -250,6 +253,132 @@ public sealed class SaveThreadTests
     }
 
     [Fact]
+    public void LegacyThreadRejectsOffsetsShiftedByASkippedWideDispatch()
+    {
+        string labels = string.Join(", ", Enumerable.Range(0, 256));
+        using var script = new Script($$"""
+            chapter main {
+                $run = false;
+                if ($run) { Array($items, {{labels}}); }
+                $value = 42;
+                assert($value == 42);
+            }
+            """);
+        var vm = script.CreateVm();
+        var state = vm.CreateThread("test", "main")!.Value;
+        using (BinaryReader beforeBranch = LegacyThreadReader(vm, state))
+        {
+            var restored = script.CreateVm();
+            var copy = restored.ReadThreadState(beforeBranch);
+            var builtins = new TestBuiltins();
+            for (int i = 0; i < 20 && !copy.DoneExecuting; i++) restored.Tick(ref copy, builtins);
+            Assert.True(copy.DoneExecuting);
+            Assert.Equal(1, builtins.Assertions);
+        }
+
+        var originalBuiltins = new TestBuiltins();
+        for (int i = 0; i < 20 && originalBuiltins.Assertions == 0; i++) vm.Tick(ref state, originalBuiltins);
+        Assert.Equal(1, originalBuiltins.Assertions);
+        // Format 2 used a one-byte shorter dispatch for the skipped Array call.
+        state.CurrentFrame.ProgramCounter--;
+        using BinaryReader afterBranch = LegacyThreadReader(vm, state);
+        var error = Assert.Throws<InvalidDataException>(() => script.CreateVm().ReadThreadState(afterBranch));
+        Assert.Contains("older save cannot verify the bytecode position", error.Message);
+    }
+
+    [Fact]
+    public void VersionOneThreadRemapsTheResumePositionAndBoundPastNamedChapters()
+    {
+        using var script = new Script("""
+            chapter main {
+                $run = false;
+                if ($run) {
+                    call_chapter extra.nss->entry;
+                    call_chapter extra.nss->entry;
+                }
+                assert(1 == 1);
+                $value = 42;
+                assert($value == 42);
+                $value = 0;
+            }
+            """, new Dictionary<string, string> { ["extra.nss"] = "chapter entry { $value = 100; }" });
+        var vm = script.CreateVm();
+        var state = vm.CreateThread("test", "main")!.Value;
+        var builtins = new TestBuiltins();
+        for (int i = 0; i < 20 && builtins.Assertions == 0; i++) vm.Tick(ref state, builtins);
+        Assert.Equal(1, builtins.Assertions);
+        int resumePosition = state.CurrentFrame.ProgramCounter;
+
+        var original = vm.CreateThread("test", "main")!.Value;
+        for (int i = 0; i < 20 && builtins.Assertions < 3; i++) vm.Tick(ref original, builtins);
+        Assert.Equal(3, builtins.Assertions);
+        int endPosition = original.CurrentFrame.ProgramCounter;
+        int shift = 2 * NsxConstants.ChapterCallSize;
+        state.CurrentFrame.ProgramCounter = resumePosition - shift;
+        state.CurrentFrame.EndPosition = endPosition - shift;
+
+        var restored = script.CreateVm();
+        using BinaryReader reader = LegacyThreadReader(vm, state, version: 1);
+        var copy = restored.ReadThreadState(reader);
+        Assert.Equal(resumePosition, copy.CurrentFrame.ProgramCounter);
+        Assert.Equal(endPosition, copy.CurrentFrame.EndPosition);
+        for (int i = 0; i < 20 && !copy.DoneExecuting; i++) restored.Tick(ref copy, builtins);
+        Assert.True(copy.DoneExecuting);
+        Assert.Equal(4, builtins.Assertions);
+        Assert.Equal(42, restored.GetHostVariable("value").AsNumber());
+
+        using BinaryReader ambiguous = LegacyThreadReader(vm, state);
+        Assert.Throws<InvalidDataException>(() => script.CreateVm().ReadThreadState(ambiguous));
+    }
+
+    [Fact]
+    public void LegacyThreadCanResumeAfterAReorderedExpression()
+    {
+        using var script = new Script("""
+            chapter main {
+                $value = 1 + 1 + 1;
+                assert($value == 3);
+                assert($value == 3);
+            }
+            """);
+        var vm = script.CreateVm();
+        var state = vm.CreateThread("test", "main")!.Value;
+        var builtins = new TestBuiltins();
+        vm.InstructionBudget = 1;
+        vm.Tick(ref state, builtins);
+        using (BinaryReader withinExpression = LegacyThreadReader(vm, state))
+            Assert.Throws<InvalidDataException>(() => script.CreateVm().ReadThreadState(withinExpression));
+
+        for (int i = 0; i < 20 && builtins.Assertions == 0; i++) vm.Tick(ref state, builtins);
+        Assert.Equal(1, builtins.Assertions);
+        using BinaryReader afterExpression = LegacyThreadReader(vm, state);
+        var restored = script.CreateVm();
+        RestoreGlobals(restored, SaveGlobals(vm));
+        var copy = restored.ReadThreadState(afterExpression);
+        for (int i = 0; i < 20 && !copy.DoneExecuting; i++) restored.Tick(ref copy, builtins);
+        Assert.True(copy.DoneExecuting);
+        Assert.Equal(2, builtins.Assertions);
+    }
+
+    [Fact]
+    public void VmRejectsChangedBytecodeWithAnIdenticalSourceHash()
+    {
+        const string source = "chapter main { Wait(1); }";
+        using var script = new Script(source);
+        var vm = script.CreateVm();
+        var state = vm.CreateThread("test", "main")!.Value;
+        using var bytes = new MemoryStream();
+        using (var writer = new BinaryWriter(bytes, Encoding.UTF8, leaveOpen: true)) vm.WriteThreadState(writer, state);
+
+        using var recompiled = new Script("chapter main { Wait(2); Wait(1); }");
+        recompiled.ReplaceSource(source);
+        bytes.Position = 0;
+        using var reader = new BinaryReader(bytes);
+        var error = Assert.Throws<InvalidDataException>(() => recompiled.CreateVm().ReadThreadState(reader));
+        Assert.Contains("bytecode layout for 'test' has changed", error.Message);
+    }
+
+    [Fact]
     public void RestoreGlobalsCreatesDynamicEntriesInsteadOfDroppingThem()
     {
         using var script = new Script("chapter main { }");
@@ -262,7 +391,7 @@ public sealed class SaveThreadTests
     }
 
     [Theory]
-    [InlineData(3, 0)]
+    [InlineData(4, 0)]
     [InlineData(1, -1)]
     [InlineData(2, 4097)]
     public void VmRejectsUnsupportedVersionsAndInvalidStackSizes(int version, int count)
@@ -273,6 +402,28 @@ public sealed class SaveThreadTests
         bytes.Position = 0;
         using var reader = new BinaryReader(bytes);
         Assert.Throws<InvalidDataException>(() => script.CreateVm().ReadThreadState(reader));
+    }
+
+    private static BinaryReader LegacyThreadReader(NsScriptVM vm, in NsScriptThreadState state, int version = 2)
+    {
+        using var current = new MemoryStream();
+        using (var writer = new BinaryWriter(current, Encoding.UTF8, leaveOpen: true))
+            vm.WriteThreadState(writer, state);
+
+        Assert.Equal(1, state.CallFrameStack.Count);
+        var legacy = new MemoryStream();
+        using (var writer = new BinaryWriter(legacy, Encoding.UTF8, leaveOpen: true))
+        {
+            writer.Write(version);
+            writer.Write(1);
+            vm.WriteSaveModule(writer, state.CallFrameStack.AsSpan()[0].Module);
+        }
+        // These single-frame fixtures contain no quoted arguments, so the
+        // version 1 and 2 records only differ from version 3 by this hash.
+        current.Position = legacy.Position + NsxConstants.SaveLayoutHashSize;
+        current.CopyTo(legacy);
+        legacy.Position = 0;
+        return new BinaryReader(legacy);
     }
 
     private static byte[] SaveGlobals(NsScriptVM vm)

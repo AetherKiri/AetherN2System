@@ -103,6 +103,7 @@ public sealed class BinaryExpression : Expression
     public Expression Left { get; }
     public Spanned<BinaryOperatorKind> OperatorKind { get; }
     public Expression Right { get; }
+    internal bool ChangesLegacyAssociation { get; init; }
 
     public override SyntaxNodeKind Kind => SyntaxNodeKind.BinaryExpression;
 

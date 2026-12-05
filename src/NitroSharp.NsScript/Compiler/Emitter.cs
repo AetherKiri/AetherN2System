@@ -205,7 +205,7 @@ internal ref struct Emitter
     {
         if (QuotedParameter(expression) is { } parameter)
         {
-            EmitStore(Opcode.LoadQuotedArgument, parameter.Index);
+            EmitTokenInstruction(Opcode.LoadQuotedArgument, parameter.Index);
             return;
         }
         LookupResult lookupResult = _checker.LookupNonInvocableSymbol(expression);
@@ -219,14 +219,12 @@ internal ref struct Emitter
             case LookupResultVariant.Variable:
                 Debug.Assert(lookupResult.Global is not null);
                 ushort varToken = GetVariableToken(lookupResult.Global);
-                EmitOpcode(Opcode.LoadVar);
-                _code.WriteUInt16LE(varToken);
+                EmitTokenInstruction(Opcode.LoadVar, varToken);
                 break;
             case LookupResultVariant.Flag:
                 Debug.Assert(lookupResult.Global is not null);
                 ushort flagToken = GetFlagToken(lookupResult.Global);
-                EmitOpcode(Opcode.LoadFlag);
-                _code.WriteUInt16LE(flagToken);
+                EmitTokenInstruction(Opcode.LoadFlag, flagToken);
                 break;
             case LookupResultVariant.Empty:
                 var literal = ConstantValue.String(expression.Name);
@@ -243,9 +241,12 @@ internal ref struct Emitter
 
     private void EmitBinaryExpression(BinaryExpression expression)
     {
+        int start = _code.Position;
         EmitExpression(expression.Right);
         EmitExpression(expression.Left);
         EmitBinary(expression.OperatorKind.Value);
+        if (expression.ChangesLegacyAssociation)
+            _module.AddLegacyReorderedExpression(start, _code.Position);
     }
 
     private void EmitAssignmentExpression(AssignmentExpression assignmentExpr)
@@ -292,8 +293,7 @@ internal ref struct Emitter
 
         if (opKind != AssignmentOperatorKind.Assign)
         {
-            EmitOpcode(loadOp);
-            _code.WriteUInt16LE(token);
+            EmitTokenInstruction(loadOp, token);
         }
 
         switch (opKind)
@@ -326,7 +326,7 @@ internal ref struct Emitter
             Opcode.LoadVar => Opcode.StoreVar,
             _ => Opcode.StoreFlag
         };
-        EmitStore(storeOp, token);
+        EmitTokenInstruction(storeOp, token);
         EmitLoadImm(ConstantValue.Null);
     }
 
@@ -356,7 +356,7 @@ internal ref struct Emitter
                 _suppressNameConstantLookup = false;
                 EmitExpression(arguments[i]);
                 ParameterSymbol parameter = target.Parameters[i];
-                EmitStore(parameter.IsQuoted ? Opcode.PassQuotedArgument : Opcode.StoreVar, GetVariableToken(parameter.Name));
+                EmitTokenInstruction(parameter.IsQuoted ? Opcode.PassQuotedArgument : Opcode.StoreVar, GetVariableToken(parameter.Name));
                 _suppressConstantLookup = suppressConstantLookup;
                 _suppressNameConstantLookup = suppressNameConstantLookup;
             }
@@ -382,6 +382,8 @@ internal ref struct Emitter
                     && argument is NameExpression { Sigil: SigilKind.None } label
                     && _subroutine.LookupParameter(label.Name) is null)
                 {
+                    if (_checker.LookupNonInvocableSymbol(label).Variant == LookupResultVariant.Variable)
+                        _module.MarkLegacyLayoutChange(_code.Position);
                     EmitLoadImm(ConstantValue.String(label.Name));
                 }
                 else
@@ -398,6 +400,7 @@ internal ref struct Emitter
         if (isBuiltIn)
         {
             bool wide = arguments.Length > byte.MaxValue;
+            if (wide) _module.MarkLegacyLayoutChange(_code.Position);
             EmitOpcode(wide ? Opcode.DispatchWide : Opcode.Dispatch);
             _code.WriteByte((byte)lookupResult.BuiltInFunction);
             if (wide)
@@ -447,7 +450,18 @@ internal ref struct Emitter
 
     private void EmitCallChapter(CallChapterStatement statement)
     {
-        if (_checker.ResolveCallChapterTarget(statement) is { } chapter)
+        ChapterSymbol? chapter = _checker.ResolveCallChapterTarget(statement);
+        if (statement.TargetChapter is { } name)
+        {
+            // Legacy compilers treated the whole target as a path and normally emitted no call.
+            var legacyTarget = TextSpan.FromBounds(statement.TargetModule.Span.Start, name.Span.End);
+            string legacyPath = _module.SourceFile.SourceText.GetText(legacyTarget);
+            if (_context.Compilation.SourceReferenceResolver.TryResolvePath(legacyPath) is not null)
+                _module.MarkLegacyLayoutChange(_code.Position);
+            else if (chapter is not null)
+                _module.AddLegacyChapterInsertion(_code.Position);
+        }
+        if (chapter is not null)
         {
             using (BeginSourceMapping(statement))
             {
@@ -733,10 +747,14 @@ internal ref struct Emitter
         _code.Position = oldPos;
     }
 
-    private void EmitStore(Opcode opcode, ushort tk)
+    private void EmitTokenInstruction(Opcode opcode, ushort token)
     {
         EmitOpcode(opcode);
-        _code.WriteUInt16LE(tk);
+        if (opcode is Opcode.LoadVar or Opcode.StoreVar or Opcode.PassQuotedArgument)
+            _module.AddGlobalOperand(_code.Position, _context.Variables.AsSpan()[token]);
+        else if (opcode is Opcode.LoadFlag or Opcode.StoreFlag)
+            _module.AddGlobalOperand(_code.Position, _context.Flags.AsSpan()[token]);
+        _code.WriteUInt16LE(token);
     }
 
     private void EmitLoadImm(scoped in ConstantValue value)

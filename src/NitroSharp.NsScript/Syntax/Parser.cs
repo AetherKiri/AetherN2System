@@ -550,6 +550,7 @@ namespace NitroSharp.NsScript.Syntax
                 }
             }
 
+            Precedence? previousPrecedence = null;
             while (true)
             {
                 tk = _currentToken.Kind;
@@ -575,8 +576,9 @@ namespace NitroSharp.NsScript.Syntax
 
                 bool hasRightOperand = assignOpKind != AssignmentOperatorKind.Increment
                     && assignOpKind != AssignmentOperatorKind.Decrement;
+                Precedence rightPrecedence = GetRightOperandPrecedence(newPrecedence);
                 Expression rightOperand = hasRightOperand
-                    ? ParseSubExpression(GetRightOperandPrecedence(newPrecedence))
+                    ? ParseSubExpression(rightPrecedence)
                     : leftOperand;
 
                 var span = TextSpan.FromBounds(leftOperand.Span.Start, rightOperand.Span.End);
@@ -586,13 +588,14 @@ namespace NitroSharp.NsScript.Syntax
                         new Spanned<BinaryOperatorKind>(binOpKind.Value, tkSpan),
                         rightOperand,
                         span
-                    )
+                    ) { ChangesLegacyAssociation = previousPrecedence == newPrecedence && rightPrecedence != newPrecedence }
                     : new AssignmentExpression(
                         leftOperand,
                         new Spanned<AssignmentOperatorKind>(assignOpKind!.Value, tkSpan),
                         rightOperand,
                         span
                     );
+                previousPrecedence = newPrecedence;
             }
 
             return leftOperand;
