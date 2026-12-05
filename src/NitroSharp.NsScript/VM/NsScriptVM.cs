@@ -938,11 +938,23 @@ public sealed class NsScriptVM
 
     private ConstantValue VariableValue(ReadOnlySpan<ConstantValue> arguments)
     {
-        if (arguments.Length is < 2 or > 3)
-            throw new ArgumentException("VariableValue requires a sigil, path, and optional value.");
-        string sigil = arguments[0].ConvertToString();
-        bool flag = sigil switch { "#" => true, "$" => false, _ => throw new ArgumentException("Invalid global sigil.") };
-        string path = arguments[1].ConvertToString();
+        if (arguments.Length is < 1 or > 3)
+            throw new ArgumentException("VariableValue requires a flag path or a sigil, path, and optional value.");
+
+        // The one-argument form reads a flag using its evaluated name.
+        bool flag = true;
+        if (arguments.Length > 1)
+        {
+            flag = arguments[0].ConvertToString() switch
+            {
+                "#" => true,
+                "$" => false,
+                _ => throw new ArgumentException("Invalid global sigil.")
+            };
+            arguments = arguments[1..];
+        }
+
+        string path = arguments[0].ConvertToString();
         int firstBracket = path.IndexOf('[');
         string name = firstBracket >= 0 ? path[..firstBracket] : path;
         if (name.Length == 0 || name.Contains(']') || name.Contains('$') || name.Contains('#'))
@@ -959,7 +971,7 @@ public sealed class NsScriptVM
             keys.Add(ConstantValue.String(key));
             position = close + 1;
         }
-        bool setter = arguments.Length == 3;
+        bool setter = arguments.Length == 2;
         var lookup = flag ? GlobalsLookup.Flags : GlobalsLookup.Variables;
         if (!lookup.TryGetValue(name, out int slot))
         {
@@ -973,14 +985,14 @@ public sealed class NsScriptVM
         {
             if (setter)
             {
-                if (root.Array is { } array) { array.Scalar = arguments[2].Scalar; root = array.Value; }
-                else root = arguments[2];
+                if (root.Array is { } array) { array.Scalar = arguments[1].Scalar; root = array.Value; }
+                else root = arguments[1];
             }
             return root;
         }
         NsArray node = EnsureArray(root.WithSlot((short)(flag ? -slot - 2 : slot)));
         foreach (ConstantValue key in keys) node = node.Get(key);
-        if (setter) node.Scalar = arguments[2].Scalar;
+        if (setter) node.Scalar = arguments[1].Scalar;
         return node.Value;
     }
 
