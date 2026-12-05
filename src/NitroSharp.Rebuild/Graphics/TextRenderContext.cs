@@ -247,7 +247,18 @@ internal sealed class TextRenderContext : IDisposable
                     GlyphDimensions dimensions = fontData.GetGlyphDimensions(glyph.Index, run.FontSize);
                     Matrix4x4 local = VerticalGlyphOrientation.GetLocalTransform(glyph.Scalar,
                         glyph.Position, new Vector2(dimensions.Width, dimensions.Height), run.FontSize.ToFloat());
-                    var verticalTransform = new GpuTransform(local * transform);
+                    Matrix4x4 upright = local * transform;
+                    // The two quarter turns cancel, but their different pivots can
+                    // leave a half-pixel offset that resamples the coverage bitmap.
+                    const float tolerance = 0.0001f;
+                    if (MathF.Abs(upright.M11 - 1) < tolerance && MathF.Abs(upright.M22 - 1) < tolerance
+                        && MathF.Abs(upright.M12) < tolerance && MathF.Abs(upright.M21) < tolerance)
+                    {
+                        Vector2 origin = Vector2.Transform(glyph.Position, upright);
+                        upright.M41 += MathF.Round(origin.X) - origin.X;
+                        upright.M42 += MathF.Round(origin.Y) - origin.Y;
+                    }
+                    var verticalTransform = new GpuTransform(upright);
                     GpuCacheHandle colorHandle = _gpuGlyphRuns.Insert(ref gpuGlyphRun);
                     GpuCacheHandle verticalHandle = _gpuTransforms.Insert(ref verticalTransform);
                     transformId = _gpuGlyphRuns.GetCachePosition(colorHandle);
