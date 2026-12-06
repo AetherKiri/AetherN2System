@@ -13,6 +13,16 @@ chapter main
     WaitText("@page", 0);
     CreateColor("complete", 20, 620, 340, 20, 20, "GREEN");
     WaitKey();
+    Delete("dialogue");
+    Delete("title");
+    CreateChoice("choice");
+    CreateColor("choice/panel", 40, 400, 40, 51, 241, WHITE);
+    SetFont("@fixture", 20, RED, BLACK, Normal, null);
+    CreateText("choice/panel/label", 41, inherit, inherit, auto, auto, "選択肢");
+    Rotate("choice/panel/label", 0, @0, @0, 90, null, false);
+    Move("choice/panel/label", 0, @-11, @0, null, false);
+    CreateColor("choice/panel/marker", 42, inherit, inherit, 4, 3, BLUE);
+    WaitKey();
     Exit();
 <PRE dialogue>
 [page]

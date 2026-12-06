@@ -2,6 +2,7 @@
 """Verify text pixels, dimensions, page advances and inline code through the NativeAOT ABI."""
 import ctypes as C
 import pathlib
+import shutil
 import sys
 import tempfile
 
@@ -47,7 +48,9 @@ with tempfile.TemporaryDirectory(prefix='aether-text-') as cache:
         check(lib.aether_n2system_event(handle, 2, 40, 0, 0))
         tick(30)
 
-    check(lib.aether_n2system_create(str(root / 'aether_runtime/fixtures/text_smoke').encode(), cache.encode(), 640, 360, C.byref(handle)))
+    game = pathlib.Path(cache) / 'game'
+    shutil.copytree(root / 'aether_runtime/fixtures/text_smoke', game, ignore=shutil.ignore_patterns('savedata'))
+    check(lib.aether_n2system_create(str(game).encode(), cache.encode(), 640, 360, C.byref(handle)))
     try:
         tick(60)
         assert pixel(630, 10) == (0, 128, 0, 255), ('text dimensions failed', pixel(630, 10))
@@ -67,6 +70,16 @@ with tempfile.TemporaryDirectory(prefix='aether-text-') as cache:
         assert pixel(630, 350) != (0, 128, 0, 255), 'WaitText returned before final advance'
         advance()
         assert pixel(630, 350) == (0, 128, 0, 255), 'WaitText did not resume'
-        print('Text RGBA pixels, measured bounds, ruby/font markup, inline halt, page clear, inline code and WaitText passed')
+        advance()
+        blue = (0, 0, 255, 255)
+        assert pixel(423, 159) == pixel(426, 161) == blue, 'inherited marker missed the panel center'
+        assert all(pixel(x, y) != blue for x, y in [(422, 159), (427, 159), (423, 158), (423, 162)])
+        data, stride = frame()
+        red = bytes((255, 0, 0))
+        ink = [(x, y) for y in range(360) for x in range(640)
+               if data[y * stride + x * 4:y * stride + x * 4 + 3] == red]
+        assert ink, 'rotated choice label was not drawn'
+        assert all(400 <= x < 451 and 100 <= y < 220 for x, y in ink), 'label escaped the center of its panel'
+        print('Text rendering, page advances, inline code, WaitText and inherited choice layout passed')
     finally:
         lib.aether_n2system_destroy(handle)

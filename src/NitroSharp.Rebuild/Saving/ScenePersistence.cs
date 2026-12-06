@@ -11,6 +11,7 @@ using NitroSharp.Content;
 using NitroSharp.Graphics;
 using NitroSharp.Media;
 using NitroSharp.NsScript;
+using NitroSharp.NsScript.Primitives;
 using NitroSharp.NsScript.VM;
 using NitroSharp.Saving;
 using NitroSharp.Text;
@@ -156,6 +157,7 @@ namespace NitroSharp.Saving
                     if (entity is Process p) process = p;
                     ctx.World.AddEntity(entity, enableNextFrame: false);
                     if (entity is RenderItem visual) visual.ReadRenderSave(reader, ctx, hasHideable, hasRetirement);
+                    if (entity is TextBlock text) text.RestoreMuramasaChoicePosition(ctx);
                     if (enabled) entity.Enable(); else entity.Disable();
                     if (locked) entity.Request(NsEntityAction.Lock);
 
@@ -521,6 +523,23 @@ namespace NitroSharp.Graphics
             string markup = r.ReadString(); FontSettings font = SaveIO.ReadFont(r);
             var bounds = new DesignSizeU(r.ReadUInt32(), r.ReadUInt32()); Vector4 margin = SaveIO.ReadVector4(r);
             return new TextBlock(name, parent, priority, markup, ctx.RenderContext.Text, bounds, font, margin);
+        }
+
+        internal void RestoreMuramasaChoicePosition(GameContext ctx)
+        {
+            if (ctx.Profile.NpaScheme != "muramasa" || !_verticalGlyphs || Name.Value != "txt"
+                || Parent is not Sprite { Name.Value: "img1", Parent: ChoiceEntity } panel
+                || Transform.Rotation.Z != 90) return;
+
+            // Old checkpoints store only the resolved position. SetChoiceBase placed
+            // this label at (inherit, inherit), then moved it 11 pixels to the left.
+            var offset = new Vector2(Transform.Position.X - panel.Transform.Position.X,
+                Transform.Position.Y - panel.Transform.Position.Y);
+            if (offset == new Vector2(-11, 0))
+            {
+                var inherit = NsCoordinate.Inherit();
+                Transform.Position = Point(ctx.RenderContext, inherit, inherit) + new Vector3(offset, 0);
+            }
         }
     }
 
