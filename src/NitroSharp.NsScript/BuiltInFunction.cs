@@ -149,5 +149,9 @@ public enum BuiltInFunction : byte
     SetSurface = 245,
     SetEnableBacklog = 246,
     WaitFade = 247,
-    WaitZoom = 248
+    WaitZoom = 248,
+    SetShortcut = 249,
+    CreateStencil = 250,
+    CreateCamera = 251,
+    MoveCamera = 252
 }

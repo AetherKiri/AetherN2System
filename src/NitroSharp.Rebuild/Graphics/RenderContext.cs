@@ -416,12 +416,28 @@ namespace NitroSharp.Graphics
         internal RenderTarget CreateSceneTarget()
             => new(GraphicsDevice, RenderResolution, _swapchainTarget.ColorTarget.Format);
 
-        internal SpriteTexture SceneTexture(RenderTarget target, DesignRectU? rectangle = null)
+        internal SpriteTexture SceneTexture(RenderTarget target, DesignRectU? rectangle = null, bool borrowed = false)
         {
             var origin = new Vector2(ViewportLeft / RenderResolution.Width, ViewportTop / RenderResolution.Height);
             var extent = new Vector2((ViewportRight - ViewportLeft) / RenderResolution.Width,
                 (ViewportBottom - ViewportTop) / RenderResolution.Height);
-            return SpriteTexture.FromOwnedTarget(target, DesignResolution, origin, extent, rectangle);
+            return borrowed
+                ? SpriteTexture.FromBorrowedTexture(target.ColorTarget, DesignResolution, rectangle, origin, extent)
+                : SpriteTexture.FromOwnedTarget(target, DesignResolution, origin, extent, rectangle);
+        }
+
+        internal void FilterScene(RenderTarget source, RenderTarget destination, EffectKind kind)
+        {
+            var effects = ShaderResources.Effects;
+            var input = ResourceSetCache.GetResourceSet(new ResourceSetKey(
+                effects.ResourceLayout, source.ColorTarget, GetSampler(FilterMode.Linear)));
+            // Record after the lower layers' capture on the same command list.
+            _secondaryCommandList.SetFramebuffer(destination.Framebuffer);
+            _secondaryCommandList.SetFullViewports();
+            _secondaryCommandList.SetFullScissorRect(0);
+            _secondaryCommandList.SetPipeline(effects.GetPipeline(kind));
+            _secondaryCommandList.SetGraphicsResourceSet(0, input);
+            _secondaryCommandList.Draw(3);
         }
 
         internal void CaptureScene(GameContext context, ReadOnlySpan<RenderItem> items, RenderTarget target, bool transparent = false)

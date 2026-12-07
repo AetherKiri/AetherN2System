@@ -10,7 +10,8 @@ internal sealed partial class AudioEntity : Entity
 {
     private readonly Func<Stream> _openStream;
     private readonly AudioContext _audioContext;
-    private readonly PooledAudioSource _pooledSource;
+    private PooledAudioSource? _pooledSource;
+    private TimeSpan? _duration;
     private readonly float _volumeMultiplier;
     private readonly NsAudioKind _kind;
     private NsScriptVM? _vm;
@@ -47,43 +48,46 @@ internal sealed partial class AudioEntity : Entity
             NsAudioKind.Voice => 0.9f,
             _ => 1.0f
         };
-        _pooledSource = audioContext.RentAudioSource();
-        try
-        {
-            _stream = OpenMedia();
-            Duration = _stream.Duration;
-            if (vm is not null) _systemGain = SystemAudioSettings.GetGain(vm, kind);
-            ApplyVolume();
-        }
-        catch
-        {
-            _pooledSource.Dispose();
-            throw;
-        }
+        if (vm is not null) _systemGain = SystemAudioSettings.GetGain(vm, kind);
     }
 
-    public TimeSpan Duration { get; }
+    public TimeSpan Duration
+    {
+        get
+        {
+            if (_duration is { } known) return known;
+            using Stream input = _openStream();
+            return (_duration = MediaStream.ProbeAudioDuration(input)).Value;
+        }
+    }
     public TimeSpan Elapsed => _playbackStarted ? _stream?.Elapsed ?? TimeSpan.Zero : TimeSpan.Zero;
     public bool IsPlaying => _playbackStarted && _stream is { IsPlaying: true };
     public bool IsIdle => (_hasPlayed && !IsPlaying) || (_volume == 0 && _fadeDuration == 0);
     internal bool IsPlaybackWaitActive => !_disposed && (_fadeDuration > 0 || (!_looping && IsPlaying));
     public float Volume => _volume;
 
-    private MediaStream OpenMedia()
+    private MediaStream GetPlaybackStream()
     {
+        if (_stream is not null) return _stream;
         Stream input = _openStream();
         try
         {
-            var media = new MediaStream(input, null, _pooledSource.Value,
+            var source = _audioContext.RentAudioSource();
+            _pooledSource = source;
+            _appliedVolume = float.NaN;
+            ApplyVolume();
+            _stream = new MediaStream(input, null, source.Value,
                 _audioContext.Device.AudioParameters);
             if (_loopRegion is { } region)
-                media.SetLoopRegion(region);
-            media.ToggleLooping(_looping);
-            return media;
+                _stream.SetLoopRegion(region);
+            _stream.ToggleLooping(_looping);
+            _duration = _stream.Duration;
+            return _stream;
         }
         catch
         {
-            input.Dispose();
+            if (_stream is null) input.Dispose();
+            Stop();
             throw;
         }
     }
@@ -122,23 +126,28 @@ internal sealed partial class AudioEntity : Entity
         if (_vm is not null) UpdateSystemGain(_vm);
         if (_playbackStarted && _stream is { IsPlaying: false })
             Stop();
-        _stream ??= OpenMedia();
+        MediaStream stream = GetPlaybackStream();
         if (_playbackStarted)
-            _stream.Resume();
+            stream.Resume();
         else
         {
             _playbackStarted = true;
             _hasPlayed = true;
-            _stream.Start();
+            stream.Start();
         }
     }
 
     private void Stop()
     {
         // Join all decoder workers before reusing this source for another play.
-        _stream?.Dispose();
-        _stream = null;
-        _playbackStarted = false;
+        try { _stream?.Dispose(); }
+        finally
+        {
+            _stream = null;
+            _playbackStarted = false;
+            _pooledSource?.Dispose();
+            _pooledSource = null;
+        }
     }
 
     public void SetLooping(bool enabled)
@@ -196,8 +205,8 @@ internal sealed partial class AudioEntity : Entity
     private void ApplyVolume()
     {
         float volume = _volume * _volumeMultiplier * _systemGain;
-        if (volume == _appliedVolume) return;
-        _pooledSource.Value.Volume = volume;
+        if (_pooledSource is not { } source || volume == _appliedVolume) return;
+        source.Value.Volume = volume;
         _appliedVolume = volume;
     }
 
@@ -207,6 +216,5 @@ internal sealed partial class AudioEntity : Entity
             return;
         _disposed = true;
         Stop();
-        _pooledSource.Dispose();
     }
 }

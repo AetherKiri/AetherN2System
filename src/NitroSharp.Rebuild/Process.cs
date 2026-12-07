@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using NitroSharp.Graphics;
 using NitroSharp.Graphics.Core;
+using NitroSharp.NsScript;
 using NitroSharp.Text;
 
 namespace NitroSharp;
@@ -47,9 +48,12 @@ internal sealed partial class Process : Entity
     public void RenderAll(GameContext ctx)
     {
         CollectRenderItems(ctx, int.MaxValue);
-        foreach (RenderItem renderItem in _renderList)
+        var items = CollectionsMarshal.AsSpan(_renderList);
+        for (int i = 0; i < items.Length; i++)
         {
-            renderItem.Render(ctx);
+            if (items[i] is PlainEffect { Tone: not NsTone.None } effect)
+                effect.PrepareColorFrame(ctx, items[..i]);
+            items[i].Render(ctx);
         }
     }
 

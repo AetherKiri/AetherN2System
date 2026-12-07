@@ -25,7 +25,8 @@ public abstract class BuiltInFunctions
     /// <summary>
     /// Original name: Random.
     /// </summary>
-    public virtual int GetRandomNumber(int max) => _randomGen.Next(max);
+    // The original takes the signed remainder of a nonnegative 15-bit CRT rand().
+    public virtual int GetRandomNumber(int max) => max == 0 ? 0 : _randomGen.Next(32768) % max;
 
     /// <summary>
     /// Original name: Platform.
@@ -137,6 +138,7 @@ public abstract class BuiltInFunctions
 
     public virtual void PlayVideo(in EntityPath entityPath, int priority, NsCoordinate x, NsCoordinate y, bool loop, bool alpha, string source) { NotImplemented(); }
     public virtual void WaitPlay(in EntityQuery query, bool allowSkip = false) { NotImplemented(); }
+    public virtual void WaitPlay(in EntityQuery query, TimeSpan timeout) => WaitPlay(query);
 
     /// <summary>
     /// Original name: CreateSound.
@@ -161,12 +163,18 @@ public abstract class BuiltInFunctions
 
     public virtual void WaitAction(in EntityQuery query, TimeSpan? timeout) { NotImplemented(); }
     public virtual void WaitMove(in EntityQuery query) { NotImplemented(); }
-    public virtual void WaitFade(in EntityQuery query, TimeSpan timeout) { NotImplemented(); }
-    public virtual void WaitZoom(in EntityQuery query, TimeSpan timeout) { NotImplemented(); }
+    public virtual void WaitFade(in EntityQuery query, TimeSpan? timeout) { NotImplemented(); }
+    public virtual void WaitZoom(in EntityQuery query, TimeSpan? timeout) { NotImplemented(); }
 
     public virtual void CreateChoice(in EntityPath entityPath) { NotImplemented(); }
     public virtual void CreateChoice(in EntityPath entityPath, bool preserveOpacity = false) => CreateChoice(entityPath);
     public virtual void SetNextFocus(in EntityQuery first, in EntityQuery second, NsFocusDirection focusDirection) { NotImplemented(); }
+    public virtual void SetShortcut(string key, string? module) { NotImplemented(); }
+    public virtual void CreateStencil(in EntityPath path, int priority, NsCoordinate x, NsCoordinate y,
+        int level, string image, bool inheritTransform) { NotImplemented(); }
+    public virtual void CreateCamera(in EntityPath path, NsCoordinate x, NsCoordinate y, int depth) { NotImplemented(); }
+    public virtual void MoveCamera(in EntityQuery query, TimeSpan duration, NsNumeric x, NsNumeric y,
+        NsNumeric depth, NsEaseFunction ease, TimeSpan wait) { NotImplemented(); }
     public virtual void SelectEnd() { NotImplemented(); }
 
     public virtual void CreateScrollbar(in EntityPath path, int priority, int x1, int y1, int x2, int y2, NsRational initialValue, NsScrollDirection scrollDirection, string knobImage) { NotImplemented(); }

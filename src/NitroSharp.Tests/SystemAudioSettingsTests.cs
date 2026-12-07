@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using System.Threading.Tasks;
 using NitroSharp.Media;
 using NitroSharp.NsScript;
 using NitroSharp.NsScript.VM;
@@ -11,6 +12,23 @@ namespace NitroSharp.Tests;
 
 public sealed class SystemAudioSettingsTests
 {
+    [Fact]
+    public async Task RegisteredIdleMusicCanBeConfiguredAndSavedWithoutOpeningTheArchive()
+    {
+        using var bytes = new MemoryStream();
+        using var writer = new BinaryWriter(bytes);
+        await using var context = new AudioContext(new NitroSharp.Media.NullAudio.NullAudioDevice(AudioParameters.Default));
+        using var audio = new AudioEntity("music", null,
+            () => throw new InvalidOperationException("The decoder opened before playback."),
+            context, NsAudioKind.BackgroundMusic) { SourcePath = "bgm/track.ogg" };
+        audio.SetVolume(.5f, TimeSpan.Zero);
+        audio.SetLooping(true);
+        audio.WriteAudioSave(writer);
+        Assert.False(audio.IsPlaying);
+        Assert.Equal(TimeSpan.Zero, audio.Elapsed);
+        Assert.True(bytes.Length > 0);
+    }
+
     [Fact]
     public void MissingSettingsDefaultToFullVolumeAndExplicitZeroRemainsMuted()
     {

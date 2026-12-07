@@ -4,6 +4,7 @@ chapter main
     CreateColor("scene", 1, 0, 0, 320, 180, "RED");
     CreateColor("scene/actor", 2, 80, 30, 160, 120, "BLUE");
     CreateTexture("scene/translucent", 3, 80, 90, "half.png");
+    CreateText("scene/caption", 4, 0, 0, 10, 10, "");
     DrawTransition("scene", 0, 500, 500, 0, null, "mask.png.png", 0);
     WaitKey();
     DrawTransition("scene", 300, 500, 2100, 0, null, "mask.png", 300);
@@ -39,6 +40,12 @@ chapter main
     Delete("clip");
     CreateColor("missing_mask_cover", 20, 0, 0, 320, 180, "BLUE");
     DrawTransition("missing_mask_cover", 0, 500, 500, 100, null, "missing.png", 0);
+    WaitKey();
+    Delete("missing_mask_cover");
+    CreateColor("background", 0, 0, 0, 320, 180, "WHITE");
+    CreateColor("subtract", 20, 0, 0, 320, 180, "RED");
+    Request("subtract", SubRender);
+    DrawTransition("subtract", 0, 500, 500, 0, null, "mask.png", 0);
     WaitKey();
     Exit();
 }

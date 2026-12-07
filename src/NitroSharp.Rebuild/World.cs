@@ -15,6 +15,8 @@ internal sealed class World : EntityScope
     private readonly List<Entity> _newEntities = [];
     private readonly List<Entity> _deletedEntities = [];
     private readonly HashSet<Entity> _preserveEnabled = [];
+    private readonly Dictionary<Key, string> _shortcuts = [];
+    private TimeSpan? _lastShortcut;
     private Process? _systemMenu;
     private NsScriptThreadState? _pendingReset;
     private NativeSaveMenu? _nativeSaveMenu;
@@ -231,6 +233,16 @@ internal sealed class World : EntityScope
         }
         if (ctx.Saves.ApplyPendingLoad()) return;
         CurrentProcess.MainThread.InterruptVideoWait(ctx.InputContext);
+        if (_systemMenu is null && !(ctx.VM.SystemVariables.MenuLock.AsBool() ?? false)
+            && TryBeginShortcut(ctx.VM, ctx.InputContext.PressedKeys, ctx.Clock.Elapsed))
+        {
+            ctx.Saves.CaptureStoryFrame();
+            if (ctx.InputContext.BacklogKeyPressed)
+            {
+                ctx.Builtins.SuppressBacklogOpeningInput(ctx.FrameStamp.FrameId);
+                ctx.VM.SystemVariables.BacklogKeyDown = ConstantValue.False;
+            }
+        }
         if (_systemMenu is null && ctx.Builtins.HasBacklog
             && !(ctx.VM.SystemVariables.MenuLock.AsBool() ?? false)
             && !(ctx.VM.SystemVariables.BacklogLock.AsBool() ?? false)
@@ -327,6 +339,28 @@ internal sealed class World : EntityScope
         MainProcess.Enable();
         thread.Enable();
         return true;
+    }
+
+    internal void SetShortcut(string label, string? module)
+    {
+        if (label.Length != 1 || !char.IsAsciiLetter(label[0])) return;
+        Key key = (Key)((int)Key.A + char.ToUpperInvariant(label[0]) - 'A');
+        if (string.IsNullOrEmpty(module)) _shortcuts.Remove(key);
+        else _shortcuts[key] = module;
+    }
+
+    internal bool TryBeginShortcut(NsScriptVM vm, ReadOnlySpan<Key> pressedKeys, TimeSpan now)
+    {
+        if (_lastShortcut is { } previous && now - previous < TimeSpan.FromMilliseconds(300)) return false;
+        foreach (Key key in pressedKeys)
+        {
+            if (_shortcuts.TryGetValue(key, out string? module) && TryBeginSystemMenu(vm, module))
+            {
+                _lastShortcut = now;
+                return true;
+            }
+        }
+        return false;
     }
 
     internal bool TryBeginSystemMenu(NsScriptVM vm, string module)

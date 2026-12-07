@@ -100,6 +100,9 @@ with tempfile.TemporaryDirectory(prefix='aether-mask-transition-') as cache:
             advance()
             near(sample(80, 20), (128, 0, 128, 255))
             near(sample(280, 20), (128, 0, 128, 255))
+            advance()
+            near(sample(80, 20), (0, 255, 255, 255))
+            near(sample(280, 20), (255, 255, 255, 255))
             print(f'{width}x{height}: transition and translated alpha masks, blending and completion passed')
         finally:
             lib.aether_n2system_destroy(handle)

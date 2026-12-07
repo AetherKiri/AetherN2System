@@ -175,7 +175,7 @@ internal sealed partial class FrameSequence : RenderItem
         DesignSize size = GetSize(render);
         (Vector2 topLeft, Vector2 bottomRight) = _current.GetTexCoords(render);
         var quad = QuadPrimitive.Create(size,
-            render.GetTransformMatrix(VisualTransform, size, useScaling: true, aligned: false),
+            GetVisualMatrix(render, size, useScaling: true, aligned: false),
             topLeft, bottomRight, Color.ToVector4());
         PushQuad(render, render.MainBatch, quad, _current.Resolve(render), null);
     }

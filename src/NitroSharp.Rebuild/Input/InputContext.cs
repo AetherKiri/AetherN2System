@@ -46,6 +46,7 @@ internal sealed class InputContext(GameWindow window) : IDisposable
     internal Vector2 MousePosition => Snapshot.MousePosition;
     internal float WheelDelta => Snapshot.WheelDelta.Y;
     internal bool BacklogKeyPressed => Snapshot.IsKeyDown(Key.B);
+    internal ReadOnlySpan<Key> PressedKeys => Snapshot.PressedKeys;
     internal bool IsMouseButtonDown(MouseButton button) => Snapshot.IsMouseDown(button);
     internal bool WasActionTriggered(InputAction action) => _actionTriggered[(int)action];
     internal bool PointerMoved { get; private set; }

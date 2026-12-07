@@ -173,6 +173,22 @@ internal sealed class BuiltInFunctionDispatcher
             case BuiltInFunction.SetNextFocus:
                 SetNextFocus(ref args);
                 break;
+            case BuiltInFunction.SetShortcut:
+                _impl.SetShortcut(args.TakeString(), args.TakeOpt(ConstantValue.Null).AsString());
+                break;
+            case BuiltInFunction.CreateStencil:
+                _impl.CreateStencil(args.TakeEntityPath(), args.TakeInt(), args.TakeCoordinate(), args.TakeCoordinate(),
+                    args.TakeInt(), args.TakeString(), args.TakeBool());
+                break;
+            case BuiltInFunction.CreateCamera:
+                _impl.CreateCamera(args.TakeEntityPath(), args.TakeCoordinate(), args.TakeCoordinate(), args.TakeInt());
+                break;
+            case BuiltInFunction.MoveCamera:
+                EntityQuery camera = args.TakeEntityQuery();
+                TimeSpan cameraDuration = args.TakeTimeSpan();
+                _impl.MoveCamera(camera, cameraDuration, args.TakeNumeric(), args.TakeNumeric(), args.TakeNumeric(),
+                    args.TakeEaseFunction(), args.TakeAnimWaitTimeout(cameraDuration));
+                break;
             case BuiltInFunction.LoadColor:
                 LoadColor(ref args);
                 break;
@@ -233,10 +249,10 @@ internal sealed class BuiltInFunctionDispatcher
                 WaitMove(ref args);
                 break;
             case BuiltInFunction.WaitFade:
-                _impl.WaitFade(args.TakeEntityQuery(), args.TakeTimeSpan());
+                _impl.WaitFade(args.TakeEntityQuery(), args.TakeCompletionTimeout());
                 break;
             case BuiltInFunction.WaitZoom:
-                _impl.WaitZoom(args.TakeEntityQuery(), args.TakeTimeSpan());
+                _impl.WaitZoom(args.TakeEntityQuery(), args.TakeCompletionTimeout());
                 break;
             case BuiltInFunction.CreateText:
                 CreateText(ref args);
@@ -451,8 +467,11 @@ internal sealed class BuiltInFunctionDispatcher
     private void WaitPlay(ref ArgConsumer args)
     {
         EntityQuery query = args.TakeEntityQuery();
-        ConstantValue skip = args.TakeOpt(ConstantValue.False);
-        _impl.WaitPlay(query, skip.AsBool() ?? false);
+        ConstantValue argument = args.TakeOpt(ConstantValue.Null);
+        if (argument.Type == BuiltInType.Numeric && argument.AsNumber() is { } ms && ms >= 0)
+            _impl.WaitPlay(query, TimeSpan.FromMilliseconds(ms));
+        else
+            _impl.WaitPlay(query, argument.Type == BuiltInType.Boolean && argument.AsBool() == true);
     }
 
     private void Load(ref ArgConsumer args)
@@ -697,39 +716,24 @@ internal sealed class BuiltInFunctionDispatcher
     private void SetShade(ref ArgConsumer args)
     {
         EntityQuery query = args.TakeEntityQuery();
-        ConstantValue value = args.Take();
-        // The original engine restores the unshaded image for explicit NULL.
-        if (value.IsNull)
+        // The native command hashes the letters, then retains the current shade
+        // if the strength is unrecognized (including the shipped NORMAL).
+        string strength = args.TakeString();
+        int key = 0;
+        foreach (char letter in strength) key += char.ToUpperInvariant(letter);
+        int passes = key switch
         {
-            _impl.BoxBlur(query, 0);
-            return;
-        }
-        // NOMORE is the strongest native blur setting, despite its name.
-        if (value.AsString()?.ToUpperInvariant() is "NOMORE" or "EXTRAHEAVY")
-        {
-            _impl.BoxBlur(query, 32);
-            return;
-        }
-        if (value.AsString()?.Equals("EXTRALIGHT", StringComparison.OrdinalIgnoreCase) == true)
-        {
-            _impl.BoxBlur(query, 1);
-            return;
-        }
-        BuiltInConstant shade = value.AsBuiltInConstant()
-            ?? throw new NotSupportedException($"Unsupported shade strength {value.ConvertToString()}.");
-        // NORMAL is accepted by the scripts but the native operation leaves the current shade unchanged.
-        if (shade == BuiltInConstant.Normal) return;
-        _impl.BoxBlur(
-            query,
-            nbPasses: shade switch
-            {
-                BuiltInConstant.Heavy => 16u,
-                BuiltInConstant.Medium => 4u,
-                BuiltInConstant.SemiHeavy => 8u,
-                BuiltInConstant.Light => 2u,
-                var unsupported => throw new NotSupportedException($"Unsupported shade strength {unsupported}.")
-            }
-        );
+            315 or 592 => 0,
+            764 => 1, // EXTRALIGHT
+            376 => 2, // LIGHT
+            449 => 4, // MEDIUM
+            683 => 8, // SEMIHEAVY
+            381 => 16, // HEAVY
+            769 => 24, // EXTRAHEAVY
+            464 => 32, // NOMORE
+            _ => -1
+        };
+        if (passes >= 0) _impl.BoxBlur(query, (uint)passes);
     }
 
     private void CreateText(ref ArgConsumer args)
@@ -1372,6 +1376,18 @@ internal sealed class BuiltInFunctionDispatcher
                 _ => UnexpectedType<int>(val.Type)
             };
             return Time(num);
+        }
+
+        public TimeSpan? TakeCompletionTimeout()
+        {
+            ConstantValue value = TakeOpt(ConstantValue.Null);
+            if (value.IsNull || (value.Type == BuiltInType.Boolean && value.AsBool() == true)) return null;
+            string? text = value.AsString();
+            if (string.Equals(text, "true", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(text, "null", StringComparison.OrdinalIgnoreCase)) return null;
+            int milliseconds = text is null ? (int)(value.AsNumber() ?? 0)
+                : int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) ? parsed : 0;
+            return milliseconds == -1 ? null : TimeSpan.FromMilliseconds(unchecked((uint)milliseconds));
         }
 
         public bool TakeBool()

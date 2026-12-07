@@ -152,23 +152,36 @@ public sealed class NsScriptVM
         return index;
     }
 
-    private void RestoreGlobals(in GlobalsDump dump, bool flag)
+    private void RestoreGlobals(GlobalsDump dump, bool flag)
     {
+        // Imported saves can name hundreds of later-scene variables before their
+        // modules have loaded. Freeze the lookup and rebind the VM only once.
+        var expanded = GlobalsLookup.WithGlobals(SavedNames(), flag);
         Array.Clear(flag ? _flags : _variables);
+        if (expanded != GlobalsLookup) UpdateGlobals(expanded);
+        var lookup = flag ? expanded.Flags : expanded.Variables;
+        ConstantValue[] table = flag ? _flags : _variables;
         foreach ((string name, ConstantValue val) in dump.Globals)
         {
-            int index = EnsureSaveGlobal(name, flag);
-            if (flag) _flags[index] = val;
-            else _variables[index] = val;
+            table[lookup[name]] = val;
         }
         foreach (GlobalArrayAlias alias in dump.Aliases ?? [])
         {
-            int target = EnsureSaveGlobal(alias.Name, flag), owner = EnsureSaveGlobal(alias.Owner, flag);
-            ConstantValue[] table = flag ? _flags : _variables;
-            NsArray node = table[owner].Array ?? throw new InvalidDataException("Missing saved array owner.");
+            int target = lookup[alias.Name];
+            NsArray node = table[lookup[alias.Owner]].Array ?? throw new InvalidDataException("Missing saved array owner.");
             if (alias.Path.Length > 128) throw new InvalidDataException("Invalid saved array path.");
             foreach (ConstantValue key in alias.Path) node = node.Get(key);
             table[target] = table[target].WithArray(node);
+        }
+
+        IEnumerable<string> SavedNames()
+        {
+            foreach (var global in dump.Globals) yield return global.Item1;
+            foreach (var alias in dump.Aliases ?? [])
+            {
+                yield return alias.Name;
+                yield return alias.Owner;
+            }
         }
     }
 

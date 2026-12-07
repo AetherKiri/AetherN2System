@@ -140,10 +140,47 @@ internal sealed partial class Builtins : BuiltInFunctions
         _world.AddEntity(new AlphaMask(name, parent, priority, texture, inheritTransform)).WithPosition(_ctx.RenderContext, x, y);
     }
 
+    public override void CreateStencil(in EntityPath path, int priority, NsCoordinate x, NsCoordinate y,
+        int level, string image, bool inheritTransform)
+    {
+        if (!ResolveEntityPath(path, out EntityName name, out Entity? parent)) return;
+        // The PC handler returns without creating a mask if its source cannot be opened.
+        if (_ctx.Content.RequestTexture(image, stencil: level) is not { } texture) return;
+        _world.AddEntity(new AlphaMask(name, parent, priority, texture, inheritTransform, level))
+            .WithPosition(_ctx.RenderContext, x, y);
+    }
+
+    public override void CreateCamera(in EntityPath path, NsCoordinate x, NsCoordinate y, int depth)
+    {
+        if (ResolveEntityPath(path, out EntityName name, out Entity? parent))
+            _world.AddEntity(new SceneCamera(name, parent, depth)).WithPosition(_ctx.RenderContext, x, y);
+    }
+
+    public override void MoveCamera(in EntityQuery query, TimeSpan duration, NsNumeric x, NsNumeric y,
+        NsNumeric depth, NsEaseFunction ease, TimeSpan wait)
+    {
+        foreach (Entity entity in Query(query))
+        {
+            if (entity is not SceneCamera camera) continue;
+            Vector3 position = camera.Transform.Position;
+            x.AssignTo(ref position.X);
+            y.AssignTo(ref position.Y);
+            depth.AssignTo(ref position.Z);
+            camera.MoveTo(position, AdjustDuration(duration), ease);
+        }
+        WaitOpt(Thread.WaitCondition.MoveCompleted, query, AdjustDuration(wait));
+    }
+
     public override void CreateEffect(in EntityPath entityPath, int priority, NsCoordinate x, NsCoordinate y,
         uint width, uint height, string effectName)
     {
-        if (!effectName.Equals("Plain", StringComparison.OrdinalIgnoreCase))
+        NsTone tone = effectName.Trim().ToLowerInvariant() switch
+        {
+            "monochrome" => NsTone.Monochrome,
+            "sepia" => NsTone.Sepia,
+            _ => NsTone.None
+        };
+        if (tone == NsTone.None && !effectName.Trim().Equals("Plain", StringComparison.OrdinalIgnoreCase))
         {
             _log.Warn($"Thread '{CurrentThread.Name.Value}' | CreateEffect '{effectName}' is not implemented");
             return;
@@ -152,7 +189,7 @@ internal sealed partial class Builtins : BuiltInFunctions
         RenderContext render = _ctx.RenderContext;
         var effect = new PlainEffect(name, parent, priority, new DesignSizeU(width, height),
             rectangle => render.CapturePresentedFrame(rectangle),
-            texture => GraphicsUtils.DisposeAfterIdle(render.GraphicsDevice, texture))
+            texture => GraphicsUtils.DisposeAfterIdle(render.GraphicsDevice, texture), tone)
             .WithPosition(render, x, y);
         effect.RefreshSnapshot();
         _world.AddEntity(effect);
@@ -269,19 +306,20 @@ internal sealed partial class Builtins : BuiltInFunctions
     }
 
     public override void WaitPlay(in EntityQuery query, bool allowSkip = false) => CurrentThread.WaitForMedia(query, allowSkip);
+    public override void WaitPlay(in EntityQuery query, TimeSpan timeout)
+        => CurrentThread.WaitForMedia(query, deadline: Clock.Elapsed + AdjustDuration(timeout));
 
     public override void WaitMove(in EntityQuery query)
-        => WaitForAnimation(query, Thread.WaitCondition.MoveCompleted, TimeSpan.Zero);
-    public override void WaitFade(in EntityQuery query, TimeSpan timeout)
+        => WaitForAnimation(query, Thread.WaitCondition.MoveCompleted, null);
+    public override void WaitFade(in EntityQuery query, TimeSpan? timeout)
         => WaitForAnimation(query, Thread.WaitCondition.FadeCompleted, timeout);
-    public override void WaitZoom(in EntityQuery query, TimeSpan timeout)
+    public override void WaitZoom(in EntityQuery query, TimeSpan? timeout)
         => WaitForAnimation(query, Thread.WaitCondition.ZoomCompleted, timeout);
 
-    private void WaitForAnimation(in EntityQuery query, Thread.WaitCondition condition, TimeSpan timeout)
+    private void WaitForAnimation(in EntityQuery query, Thread.WaitCondition condition, TimeSpan? timeout)
     {
-        if (!CurrentThread.HasAnimationCompleted(query, condition))
-            CurrentThread.Wait(new Thread.WaitOperation(condition, query,
-                timeout > TimeSpan.Zero ? Clock.Elapsed + timeout : null));
+        if (timeout != TimeSpan.Zero && !CurrentThread.HasAnimationCompleted(query, condition))
+            CurrentThread.Wait(new Thread.WaitOperation(condition, query, Clock.Elapsed + timeout));
     }
 
     public override void Shake(in EntityQuery query, TimeSpan duration, NsCoordinate startX, NsCoordinate startY,
@@ -517,6 +555,8 @@ internal sealed partial class Builtins : BuiltInFunctions
             _world.AddEntity(new MouseStateEntity(EntityName.Parse(mouseState), choice));
     }
 
+    public override void SetShortcut(string key, string? module) => _world.SetShortcut(key, module);
+
     public override void SetNextFocus(in EntityQuery first, in EntityQuery second, NsFocusDirection focusDirection)
     {
         ChoiceEntity? destination = ResolveChoice(second);
@@ -709,31 +749,22 @@ internal sealed partial class Builtins : BuiltInFunctions
     private AudioEntity? CreateAudio(EntityName name, Entity? parent, NsAudioKind kind, string fileName)
     {
         string sourcePath = fileName;
-        if (!Path.HasExtension(sourcePath))
+        if (!_ctx.Content.Contains(sourcePath))
         {
-            using Stream? direct = _ctx.Content.TryOpenStream(sourcePath);
-            if (direct is null)
-            foreach (string extension in new[] { ".ogg", ".wav", ".mp3", ".flac", ".opus" })
-            {
-                using Stream? candidate = _ctx.Content.TryOpenStream(fileName + extension);
-                if (candidate is null) continue;
-                sourcePath = fileName + extension;
-                break;
-            }
-        }
-        using (Stream? stream = OpenAudioStream(sourcePath))
-        {
-            if (stream is null)
+            string? resolved = Path.HasExtension(fileName) ? null : s_audioExtensions
+                .Select(extension => fileName + extension).FirstOrDefault(_ctx.Content.Contains);
+            if (resolved is null)
             {
                 _log.Warn($"Audio file could not be opened: '{fileName}'");
                 return null;
             }
+            sourcePath = resolved;
         }
 
         return _world.AddEntity(new AudioEntity(
             name,
             parent,
-            () => OpenAudioStream(sourcePath)
+            () => _ctx.Content.TryOpenStream(sourcePath)
                 ?? throw new FileNotFoundException("Audio file could not be opened.", sourcePath),
             _ctx.AudioContext,
             kind,
@@ -741,20 +772,7 @@ internal sealed partial class Builtins : BuiltInFunctions
         ) { SourcePath = sourcePath });
     }
 
-    private Stream? OpenAudioStream(string fileName)
-    {
-        Stream? stream = _ctx.Content.TryOpenStream(fileName);
-        if (stream is not null || Path.HasExtension(fileName))
-            return stream;
-
-        foreach (string extension in new[] { ".ogg", ".wav", ".mp3", ".flac", ".opus" })
-        {
-            stream = _ctx.Content.TryOpenStream(fileName + extension);
-            if (stream is not null)
-                return stream;
-        }
-        return null;
-    }
+    private static readonly string[] s_audioExtensions = [".ogg", ".wav", ".mp3", ".flac", ".opus"];
 
     public override void ToggleLooping(in EntityQuery query, bool enable)
     {
@@ -903,9 +921,9 @@ internal sealed partial class Builtins : BuiltInFunctions
         foreach (Entity entity in Query(query))
             foreach (Entity node in entity.DescendantsAndSelf())
                 if (node is PlainEffect plain) plain.SetBlur(nbPasses);
+                else if (node is AlphaMask mask) mask.BlurPasses = nbPasses;
                 else if (node is Sprite sprite) sprite.SetBlur(nbPasses);
-                else if (node is RenderItem and not ConstraintBox)
-                    throw new NotSupportedException($"SetShade does not support {node.GetType().Name}.");
+                // Uniform fills retain their color. Other non-image nodes have no bitmap to shade.
     }
 
     private int _legacyTransitionId;
@@ -959,13 +977,10 @@ internal sealed partial class Builtins : BuiltInFunctions
         var targets = new HashSet<RenderItem>();
         foreach (Entity entity in Query(query))
             foreach (Entity node in entity.DescendantsAndSelf())
-                if (node is RenderItem visual and not ConstraintBox)
-                {
-                    if (visual is not (Sprite or SolidColorRect or PlainEffect or FrameSequence)
-                        || visual.BlendMode is not (BlendMode.Alpha or BlendMode.Additive or BlendMode.Multiplicative))
-                        throw new NotSupportedException($"Mask transition does not support {visual.GetType().Name} with {visual.BlendMode} blending.");
+                // The native transition visits bitmap targets. A group can also
+                // contain text and other nodes that have no transition bitmap.
+                if (node is RenderItem visual and (Sprite or SolidColorRect or PlainEffect or FrameSequence))
                     targets.Add(visual);
-                }
         if (targets.Count == 0)
         {
             _log.Warn($"Mask transition query '{query.ToString()}' matched no renderable entities.");

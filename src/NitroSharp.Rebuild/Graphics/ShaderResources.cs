@@ -135,22 +135,7 @@ internal sealed class QuadShaderResources : IDisposable
         };
         _additiveBlend = factory.CreateGraphicsPipeline(in pipelineDesc);
 
-        pipelineDesc.BlendState = new BlendStateDescription
-        {
-            AttachmentStates =
-            [
-                new BlendAttachmentDescription
-                {
-                    BlendEnabled = true,
-                    SourceColorFactor = BlendFactor.One,
-                    DestinationColorFactor = BlendFactor.One,
-                    ColorFunction = BlendFunction.ReverseSubtract,
-                    SourceAlphaFactor = BlendFactor.One,
-                    DestinationAlphaFactor = BlendFactor.One,
-                    AlphaFunction = BlendFunction.Subtract
-                }
-            ]
-        };
+        pipelineDesc.BlendState = ReverseSubtractiveState;
         _reverseSubtractiveBlend = factory.CreateGraphicsPipeline(in pipelineDesc);
 
         pipelineDesc.BlendState = new BlendStateDescription
@@ -180,6 +165,23 @@ internal sealed class QuadShaderResources : IDisposable
 
     public ResourceLayout ResourceLayout { get; }
     public GpuBuffer<AlphaMaskParameters> AlphaMaskPositionBuffer { get; }
+
+    internal static BlendStateDescription ReverseSubtractiveState { get; } = new BlendStateDescription
+    {
+        AttachmentStates =
+        [
+            new BlendAttachmentDescription
+            {
+                BlendEnabled = true,
+                SourceColorFactor = BlendFactor.One,
+                DestinationColorFactor = BlendFactor.One,
+                ColorFunction = BlendFunction.ReverseSubtract,
+                SourceAlphaFactor = BlendFactor.Zero,
+                DestinationAlphaFactor = BlendFactor.One,
+                AlphaFunction = BlendFunction.Add
+            }
+        ]
+    };
 
     public Pipeline GetPipeline(BlendMode blendMode)
     {
@@ -404,6 +406,7 @@ internal struct TransitionParameters
 internal sealed class TransitionShaderResources : IDisposable
 {
     private readonly Pipeline _additivePipeline;
+    private readonly Pipeline _reverseSubtractivePipeline;
     private readonly Pipeline _multiplicativePipeline;
     public TransitionShaderResources(
         GraphicsDevice graphicsDevice,
@@ -475,6 +478,8 @@ internal sealed class TransitionShaderResources : IDisposable
             ]
         };
         _additivePipeline = factory.CreateGraphicsPipeline(in pipelineDesc);
+        pipelineDesc.BlendState = QuadShaderResources.ReverseSubtractiveState;
+        _reverseSubtractivePipeline = factory.CreateGraphicsPipeline(in pipelineDesc);
         pipelineDesc.BlendState = new BlendStateDescription
         {
             AttachmentStates =
@@ -506,6 +511,7 @@ internal sealed class TransitionShaderResources : IDisposable
     {
         BlendMode.Alpha => Pipeline,
         BlendMode.Additive => _additivePipeline,
+        BlendMode.ReverseSubtractive => _reverseSubtractivePipeline,
         BlendMode.Multiplicative => _multiplicativePipeline,
         _ => throw new NotSupportedException($"Mask transition does not support {mode} blending.")
     };
@@ -516,6 +522,7 @@ internal sealed class TransitionShaderResources : IDisposable
     {
         Pipeline.Dispose();
         _additivePipeline.Dispose();
+        _reverseSubtractivePipeline.Dispose();
         _multiplicativePipeline.Dispose();
         InputLayout.Dispose();
         ParamLayout.Dispose();

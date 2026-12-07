@@ -25,6 +25,7 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
     private static int s_lastId;
 
     private RenderItemKey _key;
+    private readonly SceneCamera? _camera;
     private RgbaFloat _color = RgbaFloat.White;
     private Transform _transform = Transform.Default;
     private OpacityAnimation? _fadeAnimation;
@@ -38,7 +39,13 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
 
     protected RenderItem(EntityName name, Entity? parent, int priority) : base(name, parent)
     {
-        _key = new RenderItemKey(priority, s_lastId++);
+        for (Entity? ancestor = parent; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            if (ancestor is not SceneCamera camera) continue;
+            _camera = camera;
+            break;
+        }
+        _key = new RenderItemKey(priority + (_camera?.InitialDepth ?? 0), s_lastId++);
         Priority = priority;
     }
 
@@ -56,6 +63,12 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
             if (_shake is not null) result.Position += new Vector3(_shake.Offset, 0);
             return result;
         }
+    }
+
+    protected Matrix4x4 GetVisualMatrix(RenderContext ctx, DesignSize size, bool useScaling, bool aligned)
+    {
+        var matrix = ctx.GetTransformMatrix(VisualTransform, size, useScaling, aligned);
+        return _camera is null ? matrix : matrix * _camera.Projection(ctx, Priority);
     }
 
     internal void Shake(Vector2 start, Vector2 end, uint rate, TimeSpan duration, NsEaseFunction ease)
@@ -87,6 +100,9 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
                 return true;
             case NsEntityAction.SetAdditiveBlend:
                 BlendMode = NitroSharp.Graphics.BlendMode.Additive;
+                return true;
+            case NsEntityAction.SetReverseSubtractiveBlend when this is Sprite or SolidColorRect or PlainEffect or FrameSequence:
+                BlendMode = NitroSharp.Graphics.BlendMode.ReverseSubtractive;
                 return true;
             case NsEntityAction.SetNormalBlend:
                 BlendMode = NitroSharp.Graphics.BlendMode.Alpha;
@@ -171,7 +187,7 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
         for (Entity? ancestor = Parent; ancestor is not null; ancestor = ancestor.Parent)
         {
             if (ancestor is not AlphaMask clip) continue;
-            alphaMask = context.Content.Get(clip.Texture);
+            alphaMask = clip.ResolveTexture(context);
             maskParameters = clip.Parameters(context);
             break;
         }
@@ -202,16 +218,19 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
     }
 
     public override void Move(RenderContext ctx, in NsCoordinate x, in NsCoordinate y, TimeSpan duration, NsEaseFunction easeFunction)
+        => MoveTo(Point(ctx, x, y), duration, easeFunction);
+
+    internal void MoveTo(Vector3 destination, TimeSpan duration, NsEaseFunction easeFunction)
     {
         _bezierMoveAnimation = null;
         if (duration > TimeSpan.Zero)
         {
-            _moveAnimation = new MoveAnimation(this, Transform.Position, Point(ctx, x, y), duration, easeFunction);
+            _moveAnimation = new MoveAnimation(this, Transform.Position, destination, duration, easeFunction);
         }
         else
         {
             _moveAnimation = null;
-            Transform.Position = Point(ctx, x, y);
+            Transform.Position = destination;
         }
     }
 
@@ -291,10 +310,10 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
         Vector3 pos = Transform.Position;
         DesignSizeU designResolution = ctx.DesignResolution;
         Vector2 size = GetSize(ctx).ToVector2();
-        DesignSize parentBounds = Parent is RenderItem parentVisual
+        DesignSize parentBounds = Parent is RenderItem parentVisual and not SceneCamera
             ? parentVisual.GetSize(ctx)
             : designResolution.ToFloatSize();
-        Vector3 parentPosition = Parent is RenderItem parent ? parent.Transform.Position : Vector3.Zero;
+        Vector3 parentPosition = Parent is RenderItem parent and not SceneCamera ? parent.Transform.Position : Vector3.Zero;
         Vector3 origin = Parent is ConstraintBox { IsContainer: false } ? Vector3.Zero : parentPosition;
         pos.X = x switch
         {

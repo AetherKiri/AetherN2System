@@ -30,7 +30,7 @@ internal readonly struct AssetRef<T> : IEquatable<AssetRef<T>>, IDisposable
 
     public AssetRef<T> Clone()
     {
-        _contentManager.IncrementRefCount(Path);
+        _contentManager.IncrementRefCount(Handle);
         return this;
     }
 
@@ -49,11 +49,10 @@ internal sealed class ContentManager : IDisposable
     private static readonly Encoding s_defaultEncoding;
 
     private readonly TextureLoader _textureLoader;
-    private readonly Func<Stream, bool, Texture> _loadTextureFunc;
 
     private readonly FreeList<CacheEntry> _cache;
-    private readonly Dictionary<string, FreeListHandle> _strongHandles;
-    private readonly ConcurrentBag<(string, IDisposable)> _loadedAssets;
+    private readonly Dictionary<(string Path, int? Stencil), FreeListHandle> _strongHandles = [];
+    private readonly ConcurrentBag<(FreeListHandle Handle, IDisposable? Asset)> _loadedAssets = [];
     private volatile int _nbPending;
 
     private readonly VfsNode _root;
@@ -63,7 +62,9 @@ internal sealed class ContentManager : IDisposable
     [StructLayout(LayoutKind.Auto)]
     private struct CacheEntry
     {
+        public (string Path, int? Stencil) Key;
         public uint RefCount;
+        public bool Loaded;
         public TextureSizeU TextureSize;
         public IDisposable? Asset;
     }
@@ -83,10 +84,7 @@ internal sealed class ContentManager : IDisposable
     {
         RootDirectory = rootDirectory;
         _textureLoader = textureLoader;
-        _loadTextureFunc = (stream, staging) => _textureLoader.LoadTexture(stream, staging);
         _cache = new FreeList<CacheEntry>();
-        _strongHandles = new Dictionary<string, FreeListHandle>();
-        _loadedAssets = [];
         _encoding = encoding ?? s_defaultEncoding;
         _root = new VfsNode();
         _archiveLoadFuncs =
@@ -131,19 +129,10 @@ internal sealed class ContentManager : IDisposable
     }
 
     // TODO: consider replacing with RequestAsset<T>
-    public void IncrementRefCount(string path)
-    {
-        if (_strongHandles.TryGetValue(path, out FreeListHandle existing))
-        {
-            _cache.Get(existing).RefCount++;
-        }
-    }
+    public void IncrementRefCount(FreeListHandle handle) => _cache.Get(handle).RefCount++;
 
     public TextureSizeU GetTextureSize(AssetRef<Texture> textureRef)
         => _cache.Get(textureRef.Handle).TextureSize;
-
-    public AssetRef<Texture>? RequestTexture(string path, bool staging = false)
-        => RequestTexture(path, out _, staging);
 
     internal AssetRef<Texture>? RequestTransitionMask(string path)
     {
@@ -158,32 +147,32 @@ internal sealed class ContentManager : IDisposable
         return mask;
     }
 
-    private AssetRef<Texture>? RequestTexture(string path, out TextureSizeU size, bool staging = false)
+    public AssetRef<Texture>? RequestTexture(string path, bool staging = false, int? stencil = null)
     {
-        if (_strongHandles.TryGetValue(path, out FreeListHandle existing))
+        var key = (path, stencil);
+        if (_strongHandles.TryGetValue(key, out FreeListHandle existing))
         {
-            ref CacheEntry cacheEntry = ref _cache.Get(existing);
-            cacheEntry.RefCount++;
-            size = cacheEntry.TextureSize;
+            IncrementRefCount(existing);
             return new AssetRef<Texture>(this, path, existing);
         }
 
-        Stream? stream;
+        Stream? stream = null;
         FreeListHandle handle;
         try
         {
             stream = OpenStream(path);
-            size = _textureLoader.GetTextureSize(stream);
+            TextureSizeU size = _textureLoader.GetTextureSize(stream);
             handle = _cache.Insert(new CacheEntry
             {
+                Key = key,
                 TextureSize = size,
                 RefCount = 1
             });
-            _strongHandles.Add(path, handle);
+            _strongHandles.Add(key, handle);
         }
         catch
         {
-            size = TextureSizeU.Zero;
+            stream?.Dispose();
             return null;
         }
         Interlocked.Increment(ref _nbPending);
@@ -191,12 +180,12 @@ internal sealed class ContentManager : IDisposable
         {
             try
             {
-                Texture tex = _loadTextureFunc(stream, staging);
-                _loadedAssets.Add((path, tex));
+                Texture tex = _textureLoader.LoadTexture(stream, staging, stencil);
+                _loadedAssets.Add((handle, tex));
             }
             catch
             {
-                Interlocked.Decrement(ref _nbPending);
+                _loadedAssets.Add((handle, null));
             }
         });
         return new AssetRef<Texture>(this, path, handle);
@@ -206,11 +195,11 @@ internal sealed class ContentManager : IDisposable
         where T : class, IDisposable
     {
         ref CacheEntry cacheEntry = ref _cache.Get(assetRef.Handle);
-        if (--cacheEntry.RefCount == 0 && cacheEntry.Asset is T asset)
+        if (--cacheEntry.RefCount == 0 && cacheEntry.Loaded)
         {
-            asset.Dispose();
+            cacheEntry.Asset?.Dispose();
+            _strongHandles.Remove(cacheEntry.Key);
             _cache.Free(assetRef.Handle);
-            _strongHandles.Remove(assetRef.Path);
         }
     }
 
@@ -218,12 +207,19 @@ internal sealed class ContentManager : IDisposable
     {
         if (_nbPending > 0)
         {
-            while (_loadedAssets.TryTake(out (string path, IDisposable asset) tup))
+            while (_loadedAssets.TryTake(out var result))
             {
                 Interlocked.Decrement(ref _nbPending);
-                FreeListHandle handle = _strongHandles[tup.path];
-                ref CacheEntry cacheEntry = ref _cache.Get(handle);
-                cacheEntry.Asset = tup.asset;
+                ref CacheEntry cacheEntry = ref _cache.Get(result.Handle);
+                if (cacheEntry.RefCount == 0)
+                {
+                    result.Asset?.Dispose();
+                    _strongHandles.Remove(cacheEntry.Key);
+                    _cache.Free(result.Handle);
+                    continue;
+                }
+                cacheEntry.Asset = result.Asset;
+                cacheEntry.Loaded = true;
             }
         }
 
@@ -242,15 +238,21 @@ internal sealed class ContentManager : IDisposable
         }
     }
 
-    private Stream OpenStream(string path)
+    private string LooseFilePath(string path)
     {
         string fsPath = path;
         if (Path.GetDirectoryName(path) is { } dir && Path.GetFileName(path) is { } filename)
         {
             fsPath = Path.Combine(dir, filename.ToLowerInvariant());
         }
-        string fullPath = Path.Combine(RootDirectory, fsPath);
+        return Path.Combine(RootDirectory, fsPath);
+    }
 
+    public bool Contains(string path) => File.Exists(LooseFilePath(path)) || LocateFileInArchives(path) is not null;
+
+    private Stream OpenStream(string path)
+    {
+        string fullPath = LooseFilePath(path);
         if (File.Exists(fullPath))
         {
             return File.OpenRead(fullPath);
@@ -352,7 +354,9 @@ internal sealed class ContentManager : IDisposable
 
     public void Dispose()
     {
-        ResolveAssets();
+        // Texture workers read archive streams and submit uploads. Drain them
+        // before disposing the archives or the graphics device on game exit.
+        SpinWait.SpinUntil(ResolveAssets);
         foreach ((_, FreeListHandle handle) in _strongHandles)
         {
             _cache.Get(handle).Asset?.Dispose();
