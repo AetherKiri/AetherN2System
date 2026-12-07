@@ -180,6 +180,11 @@ internal ref struct Emitter
             case SyntaxNodeKind.BezierExpression:
                 EmitBezierExpression((BezierExpression)expression);
                 break;
+            case SyntaxNodeKind.ErrorExpression:
+                // Recovery must still leave one operand for the enclosing operation.
+                _module.MarkLegacyLayoutChange(_code.Position);
+                EmitLoadImm(ConstantValue.Null);
+                break;
         }
     }
 

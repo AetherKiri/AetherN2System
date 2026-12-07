@@ -467,7 +467,7 @@ internal sealed class GameContext : IDisposable
         }
 
         var nsxLocator = new FileSystemNsxModuleLocator(bytecodeCacheDir, nssFolder, sourceEncoding, decodingOptions);
-        var vm = new NsScriptVM(nsxLocator, File.OpenRead(globalsPath));
+        var vm = new NsScriptVM(nsxLocator, File.OpenRead(globalsPath), gameProfile.TranslatedLegacyNps);
         string moduleName = Path.ChangeExtension(gameProfile.SysScripts.Startup, null);
         NsScriptThreadState mainThread = vm.CreateThread(moduleName, "main")!.Value;
         return (vm, mainThread);

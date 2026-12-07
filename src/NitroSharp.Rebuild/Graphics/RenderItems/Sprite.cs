@@ -24,6 +24,7 @@ internal partial class Sprite : RenderItem
     }
 
     public SpriteTexture Texture => _texture;
+    internal bool TransparentSurface { get; init; }
 
     internal void ReplaceTexture(GraphicsDevice graphicsDevice, SpriteTexture texture)
     {

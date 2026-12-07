@@ -360,6 +360,40 @@ public sealed class SaveThreadTests
         Assert.Equal(2, builtins.Assertions);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void VersionTwoUsesTheSuspendedChapterToVerifyItsCaller(bool beforeInsertions)
+    {
+        using var script = new Script("""
+            chapter main {
+                if (false) { call_chapter first.nss->spare; }
+                $padding = 7;
+                call_chapter first.nss;
+                call_chapter second.nss;
+                assert(true);
+            }
+            """, new Dictionary<string, string> {
+                ["first.nss"] = "chapter main { } chapter spare { }",
+                ["second.nss"] = "chapter main { }"
+            });
+        var vm = script.CreateVm();
+        var state = vm.CreateThread("test", "main")!.Value;
+        var builtins = new TestBuiltins();
+        for (int i = 0; i < 20 && state.CallFrameStack.Count < 2; i++) vm.Tick(ref state, builtins);
+        Assert.Equal(2, state.CallFrameStack.Count);
+        Assert.Equal("first", state.CurrentFrame.Module.Name);
+        int returnAddress = state.CallFrameStack[0].ProgramCounter;
+        if (beforeInsertions) state.CallFrameStack[0].ProgramCounter -= NsxConstants.ChapterCallSize;
+        using BinaryReader reader = LegacyThreadReader(vm, state);
+        var restored = script.CreateVm();
+        var copy = restored.ReadThreadState(reader);
+        Assert.Equal(returnAddress, copy.CallFrameStack[0].ProgramCounter);
+        for (int i = 0; i < 30 && !copy.DoneExecuting; i++) restored.Tick(ref copy, builtins);
+        Assert.True(copy.DoneExecuting);
+        Assert.Equal(1, builtins.Assertions);
+    }
+
     [Fact]
     public void VmRejectsChangedBytecodeWithAnIdenticalSourceHash()
     {
@@ -410,17 +444,24 @@ public sealed class SaveThreadTests
         using (var writer = new BinaryWriter(current, Encoding.UTF8, leaveOpen: true))
             vm.WriteThreadState(writer, state);
 
-        Assert.Equal(1, state.CallFrameStack.Count);
         var legacy = new MemoryStream();
         using (var writer = new BinaryWriter(legacy, Encoding.UTF8, leaveOpen: true))
         {
             writer.Write(version);
-            writer.Write(1);
-            vm.WriteSaveModule(writer, state.CallFrameStack.AsSpan()[0].Module);
+            writer.Write(state.CallFrameStack.Count);
+            foreach (CallFrame frame in state.CallFrameStack.AsSpan())
+            {
+                vm.WriteSaveModule(writer, frame.Module);
+                writer.Write(frame.SubroutineIndex);
+                writer.Write(frame.ProgramCounter);
+                writer.Write(frame.EndPosition.HasValue);
+                if (frame.EndPosition is { } end) writer.Write(end);
+                writer.Write(frame.HasCallScope);
+                if (version == 2) NsScriptVM.WriteQuotedArguments(writer, frame.RuntimeInfo, frame.QuotedArguments);
+                else Assert.Empty(frame.RuntimeInfo.QuotedParameters);
+            }
         }
-        // These single-frame fixtures contain no quoted arguments, so the
-        // version 1 and 2 records only differ from version 3 by this hash.
-        current.Position = legacy.Position + NsxConstants.SaveLayoutHashSize;
+        current.Position = legacy.Position + state.CallFrameStack.Count * NsxConstants.SaveLayoutHashSize;
         current.CopyTo(legacy);
         legacy.Position = 0;
         return new BinaryReader(legacy);

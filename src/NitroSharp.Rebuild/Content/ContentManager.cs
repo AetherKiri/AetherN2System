@@ -145,6 +145,19 @@ internal sealed class ContentManager : IDisposable
     public AssetRef<Texture>? RequestTexture(string path, bool staging = false)
         => RequestTexture(path, out _, staging);
 
+    internal AssetRef<Texture>? RequestTransitionMask(string path)
+    {
+        var mask = RequestTexture(path);
+        string extension = Path.GetExtension(path);
+        if (mask is null && extension.Length > 0)
+        {
+            string singleExtension = path[..^extension.Length];
+            if (singleExtension.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+                return RequestTexture(singleExtension);
+        }
+        return mask;
+    }
+
     private AssetRef<Texture>? RequestTexture(string path, out TextureSizeU size, bool staging = false)
     {
         if (_strongHandles.TryGetValue(path, out FreeListHandle existing))

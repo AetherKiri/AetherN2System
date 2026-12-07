@@ -27,6 +27,8 @@ public sealed class ShadeExecutionTests
                     SetShade("snapshot", LIGHT);
                     SetShade("snapshot", NORMAL);
                     SetShade("snapshot", NOMORE);
+                    SetShade("snapshot", EXTRAHEAVY);
+                    SetShade("snapshot", EXTRALIGHT);
                     SetShade("snapshot", MEDIUM);
                     SetShade("snapshot", null);
                 }
@@ -40,7 +42,7 @@ public sealed class ShadeExecutionTests
             var builtins = new TestBuiltins();
             for (int i = 0; i < 100 && !thread.DoneExecuting; i++) vm.Tick(ref thread, builtins);
             Assert.True(thread.DoneExecuting);
-            Assert.Equal(new uint[] { 16, 8, 4, 2, 32, 4, 0 }, builtins.Passes);
+            Assert.Equal(new uint[] { 16, 8, 4, 2, 32, 32, 1, 4, 0 }, builtins.Passes);
         }
         finally { Directory.Delete(root, recursive: true); }
     }

@@ -40,7 +40,8 @@ public enum NsEntityAction
     BacklogPreviousLine,
     BacklogNextLine,
     NoBacklog,
-    NoWaitIcon
+    NoWaitIcon,
+    SetNormalBlend
 }
 
 public enum NsEaseFunction

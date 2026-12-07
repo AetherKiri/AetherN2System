@@ -159,7 +159,7 @@ public sealed class SourceFileSymbol : NamedSymbol
                 case SyntaxNodeKind.ChapterDeclaration:
                     var chapterDecl = (ChapterDeclaration)decl;
                     var chapter = new ChapterSymbol(this, declName, chapterDecl);
-                    _chapterMap.Add(declName, chapter);
+                    _chapterMap[declName] = chapter;
                     chapters.Add(chapter);
                     break;
                 case SyntaxNodeKind.FunctionDeclaration:
@@ -171,7 +171,7 @@ public sealed class SourceFileSymbol : NamedSymbol
                 case SyntaxNodeKind.SceneDeclaration:
                     var sceneDecl = (SceneDeclaration)decl;
                     var scene = new SceneSymbol(this, declName, sceneDecl);
-                    _sceneMap.Add(declName, scene);
+                    _sceneMap[declName] = scene;
                     scenes.Add(scene);
                     break;
             }

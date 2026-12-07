@@ -232,6 +232,12 @@ internal sealed class BuiltInFunctionDispatcher
             case BuiltInFunction.WaitMove:
                 WaitMove(ref args);
                 break;
+            case BuiltInFunction.WaitFade:
+                _impl.WaitFade(args.TakeEntityQuery(), args.TakeTimeSpan());
+                break;
+            case BuiltInFunction.WaitZoom:
+                _impl.WaitZoom(args.TakeEntityQuery(), args.TakeTimeSpan());
+                break;
             case BuiltInFunction.CreateText:
                 CreateText(ref args);
                 break;
@@ -699,9 +705,14 @@ internal sealed class BuiltInFunctionDispatcher
             return;
         }
         // NOMORE is the strongest native blur setting, despite its name.
-        if (value.AsString()?.Equals("NOMORE", StringComparison.OrdinalIgnoreCase) == true)
+        if (value.AsString()?.ToUpperInvariant() is "NOMORE" or "EXTRAHEAVY")
         {
             _impl.BoxBlur(query, 32);
+            return;
+        }
+        if (value.AsString()?.Equals("EXTRALIGHT", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            _impl.BoxBlur(query, 1);
             return;
         }
         BuiltInConstant shade = value.AsBuiltInConstant()
@@ -884,8 +895,17 @@ internal sealed class BuiltInFunctionDispatcher
         TimeSpan waitTimeout = TimeSpan.Zero;
         if (args.Count == 6)
         {
-            easeFunction = args.TakeEaseFunction();
-            waitTimeout = args.TakeAnimWaitTimeout(duration);
+            // Some scripts put null (no wait) before the easing constant.
+            if (args.AsSpan(4)[1].Type == BuiltInType.BuiltInConstant && args.AsSpan(4)[0].IsNull)
+            {
+                waitTimeout = args.TakeAnimWaitTimeout(duration);
+                easeFunction = args.TakeEaseFunction();
+            }
+            else
+            {
+                easeFunction = args.TakeEaseFunction();
+                waitTimeout = args.TakeAnimWaitTimeout(duration);
+            }
         }
         _impl.Move(
             query,
@@ -1295,7 +1315,7 @@ internal sealed class BuiltInFunctionDispatcher
 
         public EntityPath TakeEntityPath() => EntityPath.Parse(TakeString());
         public EntityAlias TakeEntityAlias() => EntityAlias.Parse(TakeString());
-        public EntityQuery TakeEntityQuery() => EntityQuery.Parse(TakeString());
+        public EntityQuery TakeEntityQuery() => EntityQuery.TryParse(TakeString()) ?? default;
 
         public string TakeString()
         {
@@ -1357,7 +1377,7 @@ internal sealed class BuiltInFunctionDispatcher
         public bool TakeBool()
         {
             ConstantValue arg = TakeOpt(ConstantValue.False);
-            return arg.AsBool()!.Value;
+            return arg.IsNull ? false : arg.AsBool() ?? UnexpectedType<bool>(arg.Type);
         }
 
         public NsColor TakeColor()
@@ -1420,6 +1440,7 @@ internal sealed class BuiltInFunctionDispatcher
                 BuiltInType.BuiltInConstant
                     => EnumConversions.ToEaseFunction(val.AsBuiltInConstant()!.Value),
                 BuiltInType.Null => NsEaseFunction.Linear,
+                BuiltInType.String when val.AsString() == "nulll" => NsEaseFunction.Linear,
                 // Native easing selects its linear default for an unset numeric variable (zero).
                 BuiltInType.Numeric when val.AsNumber() == 0 => NsEaseFunction.Linear,
                 _ => UnexpectedType<NsEaseFunction>(val.Type)
@@ -1459,6 +1480,11 @@ internal sealed class BuiltInFunctionDispatcher
 
         public NsRational TakeRational(float denominator = 1000.0f)
         {
+            if (_pos < _args.Length && _args[_pos].AsDeltaNumber() is { } delta)
+            {
+                _pos++;
+                return new NsRational(delta, denominator, isDelta: true);
+            }
             return new(TakeInt(), denominator);
         }
 
@@ -1481,6 +1507,7 @@ internal sealed class BuiltInFunctionDispatcher
                 (BuiltInType.Numeric or BuiltInType.Boolean, { } timeout) =>
                     (int)timeout == 1 ? animDuration : TimeSpan.FromMilliseconds(timeout),
                 (BuiltInType.Null, _) => TimeSpan.FromSeconds(0),
+                (BuiltInType.String, _) when val.AsString() == "faslse" => TimeSpan.Zero,
                 _ => UnexpectedType<TimeSpan>(val.Type)
             };
         }

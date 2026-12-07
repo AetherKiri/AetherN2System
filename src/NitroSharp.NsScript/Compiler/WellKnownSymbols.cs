@@ -47,6 +47,7 @@ internal static class WellKnownSymbols
             "Waitkey" => "WaitKey",
             "Wai" or "Wat" or "Waite" => "Wait",
             "Reqiest" => "Request",
+            "Smooting" => "Smoothing",
             _ => s,
         };
     }

@@ -27,7 +27,7 @@ namespace NitroSharp.Saving
         {
             Process, Blank, CallScope, Thread, Image, Sprite, SolidColor, DialogueBox,
             DialoguePage, TextBlock, FrameSequence, Audio, Video, Scrollbar, Choice,
-            MouseState, PlainEffect, AlphaMask
+            MouseState, PlainEffect, AlphaMask, TransparentSurface
         }
 
         public static byte[] Capture(GameContext ctx, Process process)
@@ -136,7 +136,7 @@ namespace NitroSharp.Saving
                         Kind.CallScope => CallScopeEntity.ReadCallSave(name, parent!, reader),
                         Kind.Thread => ReadThread(),
                         Kind.Image => new Image(name, parent, SpriteTexture.ReadSave(reader, ctx)),
-                        Kind.Sprite => ReadSprite(),
+                        Kind.Sprite or Kind.TransparentSurface => ReadSprite(),
                         Kind.SolidColor => new SolidColorRect(name, parent, priority, RgbaFloat.White, SaveIO.ReadSize(reader)),
                         Kind.DialogueBox => new DialogueBox(name, parent, priority, SaveIO.ReadSize(reader), reader.ReadBoolean()),
                         Kind.DialoguePage => ReadPage(),
@@ -176,7 +176,8 @@ namespace NitroSharp.Saving
                     }
                     Sprite ReadSprite()
                     {
-                        var sprite = new Sprite(name, parent, priority, SpriteTexture.ReadSave(reader, ctx));
+                        var sprite = new Sprite(name, parent, priority, SpriteTexture.ReadSave(reader, ctx))
+                            { TransparentSurface = kind == Kind.TransparentSurface };
                         try
                         {
                             sprite.SetBlur(reader.ReadUInt32());
@@ -234,6 +235,7 @@ namespace NitroSharp.Saving
         {
             Process => Kind.Process, BlankEntity => Kind.Blank, CallScopeEntity => Kind.CallScope,
             Thread => Kind.Thread, Image => Kind.Image, Scrollbar => Kind.Scrollbar,
+            Sprite { TransparentSurface: true } => Kind.TransparentSurface,
             Sprite when entity.GetType() == typeof(Sprite) => Kind.Sprite, SolidColorRect => Kind.SolidColor, DialogueBox => Kind.DialogueBox,
             DialoguePage => Kind.DialoguePage, TextBlock => Kind.TextBlock, FrameSequence => Kind.FrameSequence,
             AudioEntity => Kind.Audio, Video => Kind.Video, ChoiceEntity => Kind.Choice,
@@ -492,8 +494,9 @@ namespace NitroSharp.Graphics
             AssetRef<Texture>? mask = null;
             if (r.ReadBoolean())
             {
-                string path = r.ReadString(); mask = ctx.Content.RequestTexture(path)
-                    ?? throw new FileNotFoundException("Saved transition mask is missing.", path);
+                string path = r.ReadString();
+                mask = ctx.Content.RequestTransitionMask(path);
+                if (mask is null) ctx.RootLog.Warn($"Saved transition mask '{path}' is unavailable. Using a uniform fade.");
             }
             try
             {

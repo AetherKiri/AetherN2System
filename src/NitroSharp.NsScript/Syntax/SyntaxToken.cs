@@ -145,7 +145,7 @@ public readonly struct SyntaxToken
         if ((Flags & SyntaxTokenFlags.IsQuoted) == SyntaxTokenFlags.IsQuoted)
         {
             start++;
-            end--;
+            if ((Flags & SyntaxTokenFlags.HasDiagnostics) == 0) end--;
         }
         if ((Flags & SyntaxTokenFlags.HasDollarPrefix) == SyntaxTokenFlags.HasDollarPrefix
             || (Flags & SyntaxTokenFlags.HasHashPrefix) == SyntaxTokenFlags.HasHashPrefix

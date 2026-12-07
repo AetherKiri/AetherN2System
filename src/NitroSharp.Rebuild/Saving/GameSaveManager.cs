@@ -47,7 +47,7 @@ internal sealed class GameSaveManager
             "AetherN2System", context.Profile.ProductName, context.Profile.Name);
         _storage = new SaveSlotStorage(context.Profile.SaveDataDirectory
             ?? SaveDirectory(writable, context.Profile.ProductName, context.Profile.Name),
-            context.Profile.ProductName, context.Profile.Name);
+            context.Profile.ProductName, context.Profile.Name, context.Profile.ImportedSaveProduct);
         Directory.CreateDirectory(_storage.DirectoryPath);
         context.RootLog.Info($"N2System savedata directory: {_storage.DirectoryPath}");
         try

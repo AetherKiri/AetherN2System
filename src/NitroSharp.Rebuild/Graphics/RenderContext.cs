@@ -395,12 +395,13 @@ namespace NitroSharp.Graphics
             }
         }
 
-        internal SpriteTexture CaptureScene(GameContext context, ReadOnlySpan<RenderItem> items, DesignRectU? rectangle = null)
+        internal SpriteTexture CaptureScene(GameContext context, ReadOnlySpan<RenderItem> items, DesignRectU? rectangle = null,
+            bool transparent = false)
         {
             var target = CreateSceneTarget();
             try
             {
-                CaptureScene(context, items, target);
+                CaptureScene(context, items, target, transparent);
                 // Retain the entire target until the scene transition releases
                 // its snapshot; its capture is submitted before the main scene.
                 return SceneTexture(target, rectangle);
@@ -423,13 +424,13 @@ namespace NitroSharp.Graphics
             return SpriteTexture.FromOwnedTarget(target, DesignResolution, origin, extent, rectangle);
         }
 
-        internal void CaptureScene(GameContext context, ReadOnlySpan<RenderItem> items, RenderTarget target)
+        internal void CaptureScene(GameContext context, ReadOnlySpan<RenderItem> items, RenderTarget target, bool transparent = false)
         {
             if (_captureBatch is not null) throw new InvalidOperationException("Nested scene capture is unsupported.");
             try
             {
                 _captureBatch = BeginOffscreenBatch(target);
-                _captureBatch.Clear(RgbaFloat.Black);
+                _captureBatch.Clear(transparent ? RgbaFloat.Clear : RgbaFloat.Black);
                 foreach (RenderItem item in items)
                     if (!item.IsPendingDestruction) item.Render(context);
                 _captureBatch.End();

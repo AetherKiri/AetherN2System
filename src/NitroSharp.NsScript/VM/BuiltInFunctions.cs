@@ -161,6 +161,8 @@ public abstract class BuiltInFunctions
 
     public virtual void WaitAction(in EntityQuery query, TimeSpan? timeout) { NotImplemented(); }
     public virtual void WaitMove(in EntityQuery query) { NotImplemented(); }
+    public virtual void WaitFade(in EntityQuery query, TimeSpan timeout) { NotImplemented(); }
+    public virtual void WaitZoom(in EntityQuery query, TimeSpan timeout) { NotImplemented(); }
 
     public virtual void CreateChoice(in EntityPath entityPath) { NotImplemented(); }
     public virtual void CreateChoice(in EntityPath entityPath, bool preserveOpacity = false) => CreateChoice(entityPath);

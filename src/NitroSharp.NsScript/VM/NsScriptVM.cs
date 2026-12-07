@@ -61,6 +61,7 @@ public sealed class NsScriptVM
 {
     private readonly Log _log;
     private readonly NsxModuleLocator _moduleLocator;
+    private readonly bool _translatedLegacyNps;
     private readonly Dictionary<string, NsxModule> _loadedModules;
     private readonly Dictionary<string, NsxModule> _scopedSceneModules = new();
     private NsxModule? _currentModule;
@@ -70,10 +71,14 @@ public sealed class NsScriptVM
     private readonly Stack<CubicBezierSegment> _bezierSegmentStack;
 
     public NsScriptVM(NsxModuleLocator moduleLocator, Stream globalsLookupTableStream)
+        : this(moduleLocator, globalsLookupTableStream, translatedLegacyNps: false) { }
+
+    public NsScriptVM(NsxModuleLocator moduleLocator, Stream globalsLookupTableStream, bool translatedLegacyNps)
     {
         _log = LogManager.GetLogger("VM");
         _loadedModules = new Dictionary<string, NsxModule>(16);
         _moduleLocator = moduleLocator;
+        _translatedLegacyNps = translatedLegacyNps;
         GlobalsLookup = GlobalsLookupTable.Load(globalsLookupTableStream);
         _variables = new ConstantValue[Math.Max(5000, GlobalsLookup.Variables.Count)];
         _flags = new ConstantValue[Math.Max(2000, GlobalsLookup.Flags.Count)];
@@ -336,6 +341,7 @@ public sealed class NsScriptVM
             EvalStack = new ValueStack<ConstantValue>(4)
         };
         int frames = ReadSaveCount(reader, 4096);
+        bool resolveCaller = false;
         for (int i = 0; i < frames; i++)
         {
             NsxModule module = ReadSaveModule(reader, out bool source);
@@ -347,6 +353,13 @@ public sealed class NsScriptVM
             catch (IndexOutOfRangeException exception) { throw new InvalidDataException("Invalid saved subroutine.", exception); }
             int pc = reader.ReadInt32();
             int? end = reader.ReadBoolean() ? reader.ReadInt32() : null;
+            bool hasCallScope = reader.ReadBoolean();
+            if (resolveCaller)
+            {
+                ref CallFrame caller = ref state.CurrentFrame;
+                caller.ProgramCounter = ResolveLegacyChapterReturn(caller, module, subroutine, hasCallScope);
+                resolveCaller = false;
+            }
             if (version < 3 && source)
             {
                 if (version == 1)
@@ -357,24 +370,24 @@ public sealed class NsScriptVM
                     if (end is { } savedEnd) end = MapLegacyChapterPosition(module, savedEnd);
                 }
 
-                // Format 2 was used by both compilers. Offsets affected by a
-                // named chapter insertion can refer to different instructions.
                 int lastPosition = end ?? pc;
+                bool ambiguous = version == 2 && module.LegacyChapterInsertions.Length > 0
+                    && lastPosition >= module.LegacyChapterInsertions[0];
+                resolveCaller = ambiguous && i + 1 < frames && end is null;
                 if (module.SaveLayoutHash is null || lastPosition >= module.FirstLegacyLayoutChange
-                    || (version == 2 && module.LegacyChapterInsertions.Length > 0
-                        && lastPosition >= module.LegacyChapterInsertions[0])
+                    || (ambiguous && !resolveCaller)
                     || module.LegacyReorderedExpressions.Any(expression =>
                         (pc > expression.Start && pc < expression.End)
                         || (lastPosition > expression.Start && lastPosition < expression.End)))
                     throw new InvalidDataException($"The older save cannot verify the bytecode position in '{module.Name}'.");
             }
-            if (pc < routine.BytecodeStart || pc > module.Code.Length || (pc == module.Code.Length && end != pc)
+            if ((!resolveCaller && pc < routine.BytecodeStart) || pc < 0 || pc > module.Code.Length || (pc == module.Code.Length && end != pc)
                 || end is { } limit && (limit < pc || limit > module.Code.Length))
                 throw new InvalidDataException("Invalid saved bytecode position.");
             var frame = new CallFrame(module, subroutine, pc)
             {
                 EndPosition = end,
-                HasCallScope = reader.ReadBoolean()
+                HasCallScope = hasCallScope
             };
             frame.QuotedArguments = ReadQuotedArguments(frame.RuntimeInfo, version == 1 ? null : reader);
             state.CallFrameStack.Push(frame);
@@ -415,6 +428,42 @@ public sealed class NsScriptVM
         if (curve.Type != BuiltInType.BezierCurve) throw new InvalidDataException("Invalid saved curve state.");
         RestoreTransientSaveState(curve.AsBezierCurve()!.Value);
         return state;
+    }
+
+    private static int ResolveLegacyChapterReturn(CallFrame caller, NsxModule callee, ushort subroutine, bool hasCallScope)
+    {
+        // Format 2 spans two compilers. A suspended caller must return from
+        // the call to the next saved frame in exactly one of the two layouts.
+        NsxModule module = caller.Module;
+        int current = caller.ProgramCounter;
+        int mapped = MapLegacyChapterPosition(module, current);
+        if (hasCallScope && mapped < module.FirstLegacyLayoutChange)
+        {
+            bool? currentMatches = Matches(current, false);
+            bool? mappedMatches = Matches(mapped, true);
+            if (currentMatches == true && mappedMatches == false) return current;
+            if (mappedMatches == true && currentMatches == false) return mapped;
+        }
+        throw new InvalidDataException($"The older save cannot verify the bytecode position in '{module.Name}'.");
+
+        bool? Matches(int position, bool beforeInsertions)
+        {
+            Subroutine routine = module.GetSubroutine(caller.SubroutineIndex);
+            if (position <= routine.BytecodeStart || position > routine.BytecodeEnd)
+                return false;
+            var span = module.GetSourceMapping(position - 1)?.BytecodeSpan;
+            if (span is null) return null;
+            if (span.Value.End != position) return false;
+            if ((Opcode)module.Code[position - 1] == Opcode.CallSceneDynamic) return null;
+            int start = span.Value.Start;
+            if (span.Value.Length != NsxConstants.ChapterCallSize
+                || (Opcode)module.Code[start] is not (Opcode.CallChapter or Opcode.CallScene)) return false;
+            if (beforeInsertions && Array.BinarySearch(module.LegacyChapterInsertions, start) >= 0) return false;
+            var operands = new BytecodeStream(module.Code, start + 1);
+            ushort import = operands.DecodeToken();
+            return import < module.Imports.Length && module.Imports[import] == callee.Name
+                && operands.DecodeToken() == subroutine;
+        }
     }
 
     private static int MapLegacyChapterPosition(NsxModule module, int position)
@@ -752,8 +801,10 @@ public sealed class NsScriptVM
                     thread.CallFrameStack.Push(newFrame);
                     return TickResult.Ok;
                 case Opcode.CallSceneDynamic:
-                    newFrame = ResolveScene(SceneCaller(ref thread), evalStack.Pop().ConvertToString());
+                    CallFrame? resolved = ResolveScene(SceneCaller(ref thread), evalStack.Pop().ConvertToString());
                     frame.ProgramCounter = program.Position;
+                    if (resolved is not { } sceneFrame) return TickResult.Ok;
+                    newFrame = sceneFrame;
                     newFrame.HasCallScope = true;
                     builtins.EnterCallScope();
                     thread.CallFrameStack.Push(newFrame);
@@ -1075,7 +1126,7 @@ public sealed class NsScriptVM
         return result;
     }
 
-    private CallFrame ResolveScene(NsxModule caller, string target)
+    private CallFrame? ResolveScene(NsxModule caller, string target)
     {
         int arrow = target.IndexOf("->", StringComparison.Ordinal);
         NsxModule module = caller;
@@ -1087,6 +1138,13 @@ public sealed class NsScriptVM
             if (moduleName.Length > 0 && moduleName != "@") module = GetSceneModule(moduleName, caller);
         }
         if (tryFind(module, new HashSet<string>(), out CallFrame frame)) return frame;
+        // Like a statically named local scene, an absent local callback falls
+        // through. Choice scripts can construct it from the next route's name.
+        if (target.StartsWith("@->", StringComparison.Ordinal))
+        {
+            _log.Warn($"Local scene '{scene}' is absent in '{caller.Name}'.");
+            return null;
+        }
         throw new InvalidOperationException($"Scene '{scene}' was not found in module '{module.Name}'.");
 
         bool tryFind(NsxModule candidate, HashSet<string> visited, out CallFrame result)
@@ -1119,7 +1177,7 @@ public sealed class NsScriptVM
         return array;
     }
 
-    private static ConstantValue BinOp(
+    private ConstantValue BinOp(
         in ConstantValue left,
         BinaryOperatorKind opKind,
         in ConstantValue right)
@@ -1136,6 +1194,10 @@ public sealed class NsScriptVM
             BinaryOperatorKind.GreaterThanOrEqual => left >= right,
             BinaryOperatorKind.And => left && right,
             BinaryOperatorKind.Or => left || right,
+            // Existing NPS translations truncate fixed-point values with x - x % 1.
+            // Keep their source hashes and checkpoint offsets stable.
+            BinaryOperatorKind.Remainder when _translatedLegacyNps && left.Type == BuiltInType.Numeric
+                && right.Type == BuiltInType.Numeric => ConstantValue.Number(left.AsNumber()!.Value % right.AsNumber()!.Value),
             BinaryOperatorKind.Remainder => left % right,
             _ => throw ThrowHelper.UnexpectedValueOf<BinaryOperatorKind>()
         };

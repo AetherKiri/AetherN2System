@@ -160,7 +160,6 @@ internal sealed partial class Builtins : BuiltInFunctions
 
     public override void CreateSurface(in EntityPath path, int priority, uint width, uint height, bool transparent)
     {
-        if (transparent) throw new NotSupportedException("A transparent drawing surface is not supported.");
         RenderContext render = _ctx.RenderContext;
         if (width == 0) width = render.DesignResolution.Width;
         if (height == 0) height = render.DesignResolution.Height;
@@ -169,7 +168,7 @@ internal sealed partial class Builtins : BuiltInFunctions
         if (ResolveEntityPath(path, out EntityName name, out Entity? parent))
         {
             var texture = SpriteTexture.SolidColor(RgbaFloat.Clear, new DesignSizeU(width, height));
-            _world.AddEntity(new Sprite(name, parent, priority, texture));
+            _world.AddEntity(new Sprite(name, parent, priority, texture) { TransparentSurface = transparent });
         }
     }
 
@@ -272,9 +271,17 @@ internal sealed partial class Builtins : BuiltInFunctions
     public override void WaitPlay(in EntityQuery query, bool allowSkip = false) => CurrentThread.WaitForMedia(query, allowSkip);
 
     public override void WaitMove(in EntityQuery query)
+        => WaitForAnimation(query, Thread.WaitCondition.MoveCompleted, TimeSpan.Zero);
+    public override void WaitFade(in EntityQuery query, TimeSpan timeout)
+        => WaitForAnimation(query, Thread.WaitCondition.FadeCompleted, timeout);
+    public override void WaitZoom(in EntityQuery query, TimeSpan timeout)
+        => WaitForAnimation(query, Thread.WaitCondition.ZoomCompleted, timeout);
+
+    private void WaitForAnimation(in EntityQuery query, Thread.WaitCondition condition, TimeSpan timeout)
     {
-        if (!CurrentThread.HasAnimationCompleted(query, Thread.WaitCondition.MoveCompleted))
-            CurrentThread.Wait(new Thread.WaitOperation(Thread.WaitCondition.MoveCompleted, query, null));
+        if (!CurrentThread.HasAnimationCompleted(query, condition))
+            CurrentThread.Wait(new Thread.WaitOperation(condition, query,
+                timeout > TimeSpan.Zero ? Clock.Elapsed + timeout : null));
     }
 
     public override void Shake(in EntityQuery query, TimeSpan duration, NsCoordinate startX, NsCoordinate startY,
@@ -828,9 +835,11 @@ internal sealed partial class Builtins : BuiltInFunctions
     {
         duration = AdjustDuration(duration);
         waitTimeout = AdjustDuration(waitTimeout);
-        var dstScale = new Vector3(dstScaleX.Rebase(1.0f), dstScaleY.Rebase(1.0f), 1.0f);
         foreach (Entity entity in Query(query))
         {
+            Vector3 current = entity is RenderItem item ? item.Transform.Scale : Vector3.One;
+            var dstScale = new Vector3(dstScaleX + (dstScaleX.IsDelta ? current.X : 0),
+                dstScaleY + (dstScaleY.IsDelta ? current.Y : 0), 1);
             entity.Scale(dstScale, duration, easeFunction);
         }
 
@@ -895,7 +904,7 @@ internal sealed partial class Builtins : BuiltInFunctions
             foreach (Entity node in entity.DescendantsAndSelf())
                 if (node is PlainEffect plain) plain.SetBlur(nbPasses);
                 else if (node is Sprite sprite) sprite.SetBlur(nbPasses);
-                else if (node is RenderItem)
+                else if (node is RenderItem and not ConstraintBox)
                     throw new NotSupportedException($"SetShade does not support {node.GetType().Name}.");
     }
 
@@ -941,13 +950,16 @@ internal sealed partial class Builtins : BuiltInFunctions
         NsRational dstFadeAmount, NsRational feather, NsEaseFunction easeFunction, string maskFileName, TimeSpan waitTimeout)
     {
         float source = srcFadeAmount, destination = dstFadeAmount, softness = feather;
-        if (!float.IsFinite(source) || !float.IsFinite(destination) || !float.IsFinite(softness)
-            || source < 0 || source > 1 || destination < 0 || destination > 1 || softness < 0 || softness > 1)
-            throw new ArgumentOutOfRangeException(nameof(srcFadeAmount), "Transition amounts and feather must be between zero and one.");
+        if (!float.IsFinite(source) || !float.IsFinite(destination) || !float.IsFinite(softness))
+            throw new ArgumentOutOfRangeException(nameof(srcFadeAmount), "Transition amounts and feather must be finite.");
+        // Battle scripts can request more than 1000 per mille at full coverage.
+        source = Math.Clamp(source, 0f, 1f);
+        destination = Math.Clamp(destination, 0f, 1f);
+        softness = Math.Clamp(softness, 0f, 1f);
         var targets = new HashSet<RenderItem>();
         foreach (Entity entity in Query(query))
             foreach (Entity node in entity.DescendantsAndSelf())
-                if (node is RenderItem visual)
+                if (node is RenderItem visual and not ConstraintBox)
                 {
                     if (visual is not (Sprite or SolidColorRect or PlainEffect or FrameSequence)
                         || visual.BlendMode is not (BlendMode.Alpha or BlendMode.Additive or BlendMode.Multiplicative))
@@ -959,16 +971,16 @@ internal sealed partial class Builtins : BuiltInFunctions
             _log.Warn($"Mask transition query '{query.ToString()}' matched no renderable entities.");
             return;
         }
-        using var mask = _ctx.Content.RequestTexture(maskFileName)
-            ?? throw new FileNotFoundException("Transition mask was not found.", maskFileName);
+        using var mask = _ctx.Content.RequestTransitionMask(maskFileName);
+        if (mask is null) _log.Warn($"Transition mask '{maskFileName}' is unavailable. Using a uniform fade.");
         foreach (RenderItem target in targets)
-            target.BeginMaskTransition(mask.Clone(), source, destination, softness, AdjustDuration(duration), easeFunction);
+            target.BeginMaskTransition(mask?.Clone(), source, destination, softness, AdjustDuration(duration), easeFunction);
         WaitOpt(Thread.WaitCondition.TransitionCompleted, query, AdjustDuration(waitTimeout));
     }
 
     private void WaitOpt(Thread.WaitCondition condition, in EntityQuery query, TimeSpan timeout)
     {
-        if (timeout != TimeSpan.Zero)
+        if (timeout != TimeSpan.Zero && !query.Parts.IsEmpty)
         {
             TimeSpan deadline = Clock.Elapsed + timeout;
             CurrentThread.Wait(new Thread.WaitOperation(condition, query, deadline));

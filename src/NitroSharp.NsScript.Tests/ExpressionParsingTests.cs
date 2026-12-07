@@ -33,6 +33,36 @@ public class ExpressionParsingTests
         yield return ["#000000", ConstantValue.Number(0)];
     }
 
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void QuotedTextPreservesEmbeddedLineBreaks(string newline)
+    {
+        string text = "first" + newline + "  second";
+        var value = AssertExpression<LiteralExpression>("\"" + text + "\"", SyntaxNodeKind.LiteralExpression);
+        Assert.Equal(text, value.Value.AsString());
+    }
+
+    [Fact]
+    public void MissingQuoteBeforeAChoiceSeparatorKeepsEachLabel()
+    {
+        var call = Assert.IsType<FunctionCallExpression>(SyntaxTree.ParseExpression(
+            """Show("north,"east","west")""").Root);
+        Assert.Collection(call.Arguments,
+            arg => Assert.Equal("north", Assert.IsType<LiteralExpression>(arg).Value.AsString()),
+            arg => Assert.Equal("east", Assert.IsType<LiteralExpression>(arg).Value.AsString()),
+            arg => Assert.Equal("west", Assert.IsType<LiteralExpression>(arg).Value.AsString()));
+    }
+
+    [Theory]
+    [InlineData("panel*")]
+    [InlineData("@panel*")]
+    public void BareWildcardAtArgumentBoundaryIsAQuery(string query)
+    {
+        var call = Assert.IsType<FunctionCallExpression>(SyntaxTree.ParseExpression($"Delete({query})").Root);
+        Assert.Equal(query, Assert.IsType<LiteralExpression>(Assert.Single(call.Arguments)).Value.AsString());
+    }
+
     [Fact]
     public void At_Symbol_Plus_StringLiteral()
     {

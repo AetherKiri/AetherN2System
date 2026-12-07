@@ -151,6 +151,7 @@
         Prev,
         Next,
         Decrement,
-        Increment
+        Increment,
+        NormalRender
     }
 }

@@ -88,6 +88,9 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
             case NsEntityAction.SetAdditiveBlend:
                 BlendMode = NitroSharp.Graphics.BlendMode.Additive;
                 return true;
+            case NsEntityAction.SetNormalBlend:
+                BlendMode = NitroSharp.Graphics.BlendMode.Alpha;
+                return true;
             case NsEntityAction.SetMultiplicativeBlend:
                 BlendMode = NitroSharp.Graphics.BlendMode.Multiplicative;
                 return true;
@@ -153,7 +156,7 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
         };
     }
 
-    public void BeginMaskTransition(AssetRef<Texture> mask, float source, float destination, float feather,
+    public void BeginMaskTransition(AssetRef<Texture>? mask, float source, float destination, float feather,
         TimeSpan duration, NsEaseFunction ease)
     {
         _transition?.Dispose();
@@ -175,9 +178,18 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
         if (_transition is { } transition && transition.ProgressValue < 1)
         {
             if (transition.ProgressValue <= 0) return;
-            if (transition.Mask is not { } mask) return;
-            batch.PushTransitionQuad(quad, texture, context.Content.Get(mask), transition.ProgressValue,
-                transition.Feather, FilterMode, scissor, blendMode: BlendMode, clip: alphaMask, clipParameters: maskParameters);
+            if (transition.Mask is { } mask)
+                batch.PushTransitionQuad(quad, texture, context.Content.Get(mask), transition.ProgressValue,
+                    transition.Feather, FilterMode, scissor, blendMode: BlendMode, clip: alphaMask, clipParameters: maskParameters);
+            else
+            {
+                var faded = quad;
+                faded.TopLeft.Color.W *= transition.ProgressValue;
+                faded.TopRight.Color.W *= transition.ProgressValue;
+                faded.BottomLeft.Color.W *= transition.ProgressValue;
+                faded.BottomRight.Color.W *= transition.ProgressValue;
+                batch.PushQuad(faded, texture, alphaMask, BlendMode, FilterMode, scissor, maskParameters);
+            }
         }
         else batch.PushQuad(quad, texture, alphaMask, BlendMode, FilterMode, scissor, maskParameters);
     }

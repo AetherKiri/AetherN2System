@@ -171,6 +171,7 @@ internal sealed class World : EntityScope
 
     public SmallList<Entity> Query(in EntityQuery query)
     {
+        if (query.Parts.IsEmpty) return default;
         var lastResults = new SmallList<Entity>(CurrentProcess.CurrentThread.EntityContext);
         var currentResults = new SmallList<Entity>();
         foreach (EntityQueryPart queryPart in query.Parts)

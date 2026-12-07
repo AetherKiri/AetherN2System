@@ -57,7 +57,7 @@ internal sealed partial class Process : Entity
     {
         CollectRenderItems(ctx, effect.Priority);
         _renderList.Remove(surface);
-        return ctx.RenderContext.CaptureScene(ctx, CollectionsMarshal.AsSpan(_renderList), rectangle);
+        return ctx.RenderContext.CaptureScene(ctx, CollectionsMarshal.AsSpan(_renderList), rectangle, surface.TransparentSurface);
     }
 
     internal void CaptureWithoutText(GameContext ctx, RenderTarget target)

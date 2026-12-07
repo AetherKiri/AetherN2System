@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 using NitroSharp.NsScript.Compiler;
@@ -12,6 +13,52 @@ namespace NitroSharp.NsScript.Tests;
 
 public sealed class SceneExecutionTests
 {
+    [Fact]
+    public void LargeSceneLoadsDialogueBeyondTheFirst64KiB()
+    {
+        // Keep the instructions in the compiled routine without executing the padding.
+        string padding = string.Concat(Enumerable.Repeat("$unused = 17;\n", 15000));
+        using var script = new ScriptFiles("""
+            chapter main { call_scene episode.nss->large; CreateChoice("returned"); }
+            """, """
+            scene large {
+                <PRE box>
+                [endpage]
+                Page in a large routine.
+                </PRE>
+                LoadText("large", "box", "@endpage", 200, 100, 0, 0);
+                return;
+            """ + "\n" + padding + "}");
+        var result = script.Run();
+        Assert.Single(result.Dialogues);
+        Assert.Equal(new[] { "returned" }, result.Choices);
+    }
+
+    [Fact]
+    public void RepeatedSceneNamePreservesSlotsAndUsesTheLastDeclaration()
+    {
+        using var script = new ScriptFiles("chapter main { call_scene episode.nss->pick; }", """
+            scene pick { CreateChoice("first"); }
+            scene pick { CreateChoice("last"); }
+            """);
+        Assert.Equal(new[] { "last" }, script.Run().Choices);
+    }
+
+    [Fact]
+    public void MissingLocalChoiceCallbackReturnsToSelectedRoute()
+    {
+        using var script = new ScriptFiles("""
+            chapter main {
+                $next = "episode.nss";
+                $hook = "@->" + $next + "_SELECT";
+                call_scene $hook;
+                $entry = $next + "->start";
+                call_scene $entry;
+            }
+            """, """scene start { CreateChoice("next"); }""");
+        Assert.Equal(new[] { "next" }, script.Run().Choices);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

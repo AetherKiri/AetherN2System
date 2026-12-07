@@ -107,6 +107,24 @@ public sealed class StringTruthinessTests
     }
 
     [Fact]
+    public void OmittedNumericArgumentsCanBeDividedIntoDigits()
+    {
+        Execute("""
+            chapter main {
+                Digits(658);
+                assert($tens == 5 && $units == 8);
+                Digits();
+                assert($tens == 0 && $units == 0);
+                assert(7 / null == 0 && 7 % 0 == 0);
+            }
+            function Digits($score) {
+                $tens = ($score / 10) % 10;
+                $units = $score % 10;
+            }
+            """);
+    }
+
+    [Fact]
     public void QuotedTargetsSurviveNestedCallsAndSameNamedGlobals()
     {
         Execute("""
