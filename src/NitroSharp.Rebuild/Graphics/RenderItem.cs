@@ -278,20 +278,17 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
     {
         Vector3 pos = Transform.Position;
         DesignSizeU designResolution = ctx.DesignResolution;
+        Vector2 size = GetSize(ctx).ToVector2();
         DesignSize parentBounds = Parent is RenderItem parentVisual
             ? parentVisual.GetSize(ctx)
             : designResolution.ToFloatSize();
-        Vector3 origin = Parent switch
-        {
-            ConstraintBox { IsContainer: false } => Vector3.Zero,
-            RenderItem parent => parent.Transform.Position,
-            _ => Vector3.Zero
-        };
+        Vector3 parentPosition = Parent is RenderItem parent ? parent.Transform.Position : Vector3.Zero;
+        Vector3 origin = Parent is ConstraintBox { IsContainer: false } ? Vector3.Zero : parentPosition;
         pos.X = x switch
         {
             { Kind: NsCoordinateKind.Value, Value: var val }
                 => val.isRelative ? pos.X + val.pos : origin.X + val.pos,
-            { Kind: NsCoordinateKind.Inherit } => origin.X,
+            { Kind: NsCoordinateKind.Inherit } => InheritPosition(parentPosition.X, parentBounds.Width, size.X),
             { Kind: NsCoordinateKind.Alignment, Alignment: var align } => align switch
                 {
                     NsAlignment.Left => origin.X,
@@ -305,7 +302,7 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
         {
             { Kind: NsCoordinateKind.Value, Value: var val }
                 => val.isRelative ? pos.Y + val.pos : origin.Y + val.pos,
-            { Kind: NsCoordinateKind.Inherit } => origin.Y,
+            { Kind: NsCoordinateKind.Inherit } => InheritPosition(parentPosition.Y, parentBounds.Height, size.Y),
             { Kind: NsCoordinateKind.Alignment, Alignment: var align } => align switch
                 {
                     NsAlignment.Top => origin.Y,
@@ -316,7 +313,6 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
             _ => 0.0f
         };
         var anchorPoint = new Vector2(x.AnchorPoint, y.AnchorPoint);
-        var size = GetSize(ctx).ToVector2();
         // N2: actual size of a dialogue box is ignored when computing its final position.
         if (this is DialogueBox)
         {
@@ -325,6 +321,10 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
 
         pos -= new Vector3(anchorPoint * size, 0);
         return pos;
+
+        // N2 takes each integer half-extent before aligning the two centers.
+        static float InheritPosition(float parentPosition, float parentSize, float childSize)
+            => parentPosition + MathF.Floor(parentSize / 2) - MathF.Floor(childSize / 2);
     }
 
     public int CompareTo(RenderItem? other) => _key.CompareTo(other.NotNull()._key);
