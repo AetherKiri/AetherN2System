@@ -24,6 +24,8 @@ internal sealed partial class AudioEntity : Entity
     private bool _looping;
     private LoopRegion? _loopRegion;
     private float _volume = 1;
+    private AudioRamp _pan = new(0);
+    private AudioRamp _frequency = new(1);
     private float _fadeStart;
     private float _fadeTarget;
     private float _fadeDuration;
@@ -74,6 +76,8 @@ internal sealed partial class AudioEntity : Entity
         {
             var source = _audioContext.RentAudioSource();
             _pooledSource = source;
+            source.Value.Pan = _pan.Value;
+            source.Value.PlaybackRate = _frequency.Value;
             _appliedVolume = float.NaN;
             ApplyVolume();
             _stream = new MediaStream(input, null, source.Value,
@@ -176,10 +180,30 @@ internal sealed partial class AudioEntity : Entity
         }
     }
 
+    public void SetPan(NsRational pan, TimeSpan duration, NsEaseFunction ease)
+    {
+        _pan.Start(Math.Clamp((pan.IsDelta ? _pan.Value : 0) + (float)pan, -1, 1), duration, ease);
+        if (_pooledSource is { } source) source.Value.Pan = _pan.Value;
+    }
+
+    public void SetFrequency(NsRational rate, TimeSpan duration, NsEaseFunction ease)
+    {
+        _frequency.Start(Math.Max(4f / _audioContext.Device.AudioParameters.SampleRate,
+            (rate.IsDelta ? _frequency.Value : 0) + (float)rate), duration, ease);
+        if (_pooledSource is { } source) source.Value.PlaybackRate = _frequency.Value;
+    }
+
     public override void Update(GameContext ctx)
     {
         UpdateSystemGain(ctx.VM);
         AdvanceVolume(ctx.DeltaTime);
+        bool panChanged = _pan.Advance(ctx.DeltaTime);
+        bool rateChanged = _frequency.Advance(ctx.DeltaTime);
+        if (_pooledSource is { } source)
+        {
+            if (panChanged) source.Value.Pan = _pan.Value;
+            if (rateChanged) source.Value.PlaybackRate = _frequency.Value;
+        }
         if (RetireWhenIdle && !IsLocked && _fadeDuration == 0 && IsIdle)
             World.DestroyEntity(this);
     }
@@ -216,5 +240,44 @@ internal sealed partial class AudioEntity : Entity
             return;
         _disposed = true;
         Stop();
+    }
+}
+
+internal struct AudioRamp(float value)
+{
+    private float _start = value, _target = value, _duration, _elapsed;
+    private NsEaseFunction _ease;
+    public float Value => _elapsed >= _duration ? _target
+        : _start + (_target - _start) * Animation.GetFactor(_elapsed / _duration, _ease);
+
+    public void Start(float target, TimeSpan duration, NsEaseFunction ease)
+    {
+        _start = Value;
+        _target = target;
+        _duration = _start == target ? 0 : (float)Math.Max(0, duration.TotalMilliseconds);
+        _elapsed = 0;
+        _ease = ease;
+    }
+
+    public bool Advance(float milliseconds)
+    {
+        if (_elapsed >= _duration) return false;
+        _elapsed = Math.Min(_duration, _elapsed + Math.Max(0, milliseconds));
+        return true;
+    }
+
+    public void Write(BinaryWriter writer)
+    {
+        writer.Write(_start); writer.Write(_target); writer.Write(_duration); writer.Write(_elapsed); writer.Write((byte)_ease);
+    }
+
+    public static AudioRamp Read(BinaryReader reader)
+    {
+        var value = new AudioRamp { _start = reader.ReadSingle(), _target = reader.ReadSingle(),
+            _duration = reader.ReadSingle(), _elapsed = reader.ReadSingle(), _ease = (NsEaseFunction)reader.ReadByte() };
+        if (!float.IsFinite(value._start) || !float.IsFinite(value._target) || !float.IsFinite(value._elapsed)
+            || !float.IsFinite(value._duration) || value._elapsed < 0 || value._elapsed > value._duration || !Enum.IsDefined(value._ease))
+            throw new InvalidDataException("Invalid saved audio automation.");
+        return value;
     }
 }

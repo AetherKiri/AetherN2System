@@ -221,6 +221,10 @@ public abstract class BuiltInFunctions
     public virtual float X360_GetTriggerAxis(XboxTrigger trigger) => 0;
     public virtual void Reset() { NotImplemented(); }
 
+    public virtual void DrawEffect(in EntityQuery query, TimeSpan duration, string effect, int start, int end, NsEaseFunction ease) { NotImplemented(); }
+    public virtual void MoviePlay(string source, bool allowSkip) { NotImplemented(); }
+    public virtual void SetPan(in EntityQuery query, TimeSpan duration, NsRational pan, NsEaseFunction ease) { NotImplemented(); }
+    public virtual void SetFrequency(in EntityQuery query, TimeSpan duration, NsRational rate, NsEaseFunction ease) { NotImplemented(); }
     public virtual void Draw() { NotImplemented(); }
 
     public virtual void CreateFrameAnimation(in EntityPath path, int priority, NsCoordinate x, NsCoordinate y,

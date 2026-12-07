@@ -153,5 +153,7 @@ public enum BuiltInFunction : byte
     SetShortcut = 249,
     CreateStencil = 250,
     CreateCamera = 251,
-    MoveCamera = 252
+    MoveCamera = 252,
+    DrawEffect = 253,
+    MoviePlay = 254
 }

@@ -278,7 +278,7 @@ internal sealed class DrawBatch(RenderContext context) : IDisposable
             Pipeline = pipeline,
             ResourceBindings = resources,
             BufferBindings = new BufferBindings(slice.Vertices.Buffer, slice.Indices.Buffer),
-            Params = DrawParams.Indexed(vertexBase: 0, slice.IndexBase, indexCount: 6),
+            Params = DrawParams.Indexed(slice.VertexBase, slice.IndexBase, indexCount: 6),
             ScissorRect = scissor
         });
     }
@@ -296,7 +296,7 @@ internal sealed class DrawBatch(RenderContext context) : IDisposable
             Pipeline = pipeline,
             ResourceBindings = resources,
             BufferBindings = new BufferBindings(slice.Vertices.Buffer, slice.Indices.Buffer),
-            Params = DrawParams.Indexed(0, slice.IndexBase, 6),
+            Params = DrawParams.Indexed(slice.VertexBase, slice.IndexBase, 6),
             ScissorRect = scissor
         });
     }

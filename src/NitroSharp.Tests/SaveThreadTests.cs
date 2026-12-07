@@ -49,6 +49,42 @@ public sealed class SaveThreadTests
         Assert.Equal(2, builtins.Assertions);
     }
 
+    [Fact]
+    public void SaveMadeBeforeMediaDispatchResumesAfterTheSameCall()
+    {
+        const string source = """
+            chapter main {
+                MoviePlay("first", true);
+                assert(true);
+                DrawEffect("actor", 500, "LowWave", 0, 100, null);
+                MoviePlay("second", false);
+                assert(true);
+            }
+            """;
+        using var oldScript = new Script(source, legacyMedia: true);
+        var oldVm = oldScript.CreateVm();
+        var state = oldVm.CreateThread("test", "main")!.Value;
+        var before = new TestBuiltins();
+        for (int tick = 0; tick < 20 && before.Assertions == 0; tick++)
+            oldVm.Tick(ref state, before);
+        Assert.Equal(1, before.Assertions);
+        using var bytes = new MemoryStream();
+        using (var writer = new BinaryWriter(bytes, Encoding.UTF8, leaveOpen: true))
+            oldVm.WriteThreadState(writer, state);
+
+        using var newScript = new Script(source);
+        var newVm = newScript.CreateVm();
+        bytes.Position = 0;
+        using var reader = new BinaryReader(bytes);
+        state = newVm.ReadThreadState(reader);
+        var after = new TestBuiltins();
+        for (int tick = 0; tick < 20 && !state.DoneExecuting; tick++)
+            newVm.Tick(ref state, after);
+        Assert.True(state.DoneExecuting);
+        Assert.Equal(1, after.Assertions);
+        Assert.Equal(new[] { "LowWave", "second" }, after.Media);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
@@ -488,6 +524,10 @@ public sealed class SaveThreadTests
     {
         public int Assertions;
         public int ScopeExits;
+        public readonly List<string> Media = [];
+        public override void DrawEffect(in EntityQuery query, TimeSpan duration, string effect,
+            int start, int end, NsEaseFunction ease) => Media.Add(effect);
+        public override void MoviePlay(string source, bool allowSkip) => Media.Add(source);
         public override Vector2 GetCursorPosition() => new(12, 34);
         public override void AssertTrue(bool value) { Assert.True(value); Assertions++; }
         public override void LeaveCallScope() => ScopeExits++;
@@ -496,14 +536,15 @@ public sealed class SaveThreadTests
     private sealed class Script : IDisposable
     {
         private readonly string _directory = Path.Combine(Path.GetTempPath(), "n2-save-thread-" + Guid.NewGuid().ToString("N"));
-        public Script(string source, Dictionary<string, string>? additionalSources = null)
+        public Script(string source, Dictionary<string, string>? additionalSources = null, bool legacyMedia = false)
         {
             Directory.CreateDirectory(_directory);
             File.WriteAllText(Path.Combine(_directory, "test.nss"), source, Encoding.UTF8);
             foreach ((string name, string text) in additionalSources ?? [])
                 File.WriteAllText(Path.Combine(_directory, name), text, Encoding.UTF8);
-            var compilation = new Compilation(_directory, Encoding.UTF8);
-            Assert.Empty(compilation.Emit([compilation.GetSourceModule("test.nss")], _directory, "globals").Diagnostics);
+            var compilation = new Compilation(_directory, Encoding.UTF8) { LegacyMediaCalls = legacyMedia };
+            var diagnostics = compilation.Emit([compilation.GetSourceModule("test.nss")], _directory, "globals").Diagnostics;
+            if (!legacyMedia) Assert.Empty(diagnostics);
         }
         public void ReplaceSource(string source) => File.WriteAllText(Path.Combine(_directory, "test.nss"), source, Encoding.UTF8);
         public NsScriptVM CreateVm() => new(new FileSystemNsxModuleLocator(_directory, _directory, Encoding.UTF8),

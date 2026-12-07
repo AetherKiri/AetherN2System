@@ -13,6 +13,8 @@ namespace NitroSharp.NsScript.Compiler;
 
 public class Compilation
 {
+    internal bool LegacyMediaCalls { get; init; }
+    internal Action<string, int, int>? RecordMediaCall { get; init; }
     private readonly Encoding? _sourceTextEncoding;
     private readonly SourceTextDecodingOptions? _decodingOptions;
     protected readonly Dictionary<ResolvedPath, SyntaxTree> _syntaxTrees;

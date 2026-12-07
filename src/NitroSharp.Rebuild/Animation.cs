@@ -16,7 +16,8 @@ internal enum AnimationKind
     Transition,
     Fade,
     FrameSequence,
-    Shake
+    Shake,
+    Distortion
 }
 
 internal abstract partial class Animation
@@ -86,7 +87,7 @@ internal abstract partial class Animation
 
     protected abstract AdvanceResult Advance();
 
-    protected static float GetFactor(float progress, NsEaseFunction easeFunction)
+    internal static float GetFactor(float progress, NsEaseFunction easeFunction)
     {
         return easeFunction switch
         {

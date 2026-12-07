@@ -46,6 +46,8 @@ internal sealed class AudioContext : IAsyncDisposable
             ? pooled
             : Device.CreateAudioSource();
         audioSource.Volume = 1.0f;
+        audioSource.Pan = 0;
+        audioSource.PlaybackRate = 1;
         return new PooledAudioSource(this, audioSource);
     }
 

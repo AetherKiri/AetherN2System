@@ -36,6 +36,7 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
     private MaskTransition? _transition;
     private bool _transitionActive;
     private ShakeAnimation? _shake;
+    internal SpriteDistortion? Distortion { get; set; }
 
     protected RenderItem(EntityName name, Entity? parent, int priority) : base(name, parent)
     {
@@ -120,6 +121,7 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
     public override void Update(GameContext ctx)
     {
         bool finish = ctx.StorySkipping;
+        Distortion?.Update(ctx.DeltaTime, finish);
         AdvanceAnimation(ref _shake, ctx.DeltaTime, finish);
         AdvanceAnimation(ref _fadeAnimation, ctx.DeltaTime, finish);
         AdvanceAnimation(ref _moveAnimation, ctx.DeltaTime, finish);
@@ -155,12 +157,13 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
     }
 
     protected bool HasActiveAnimations => _fadeAnimation is not null || _moveAnimation is not null
-        || _bezierMoveAnimation is not null || _scaleAnimation is not null || _rotationAnimation is not null || _transitionActive || _shake is not null;
+        || _bezierMoveAnimation is not null || _scaleAnimation is not null || _rotationAnimation is not null || _transitionActive || _shake is not null || Distortion is { Animating: true };
 
     public override bool IsAnimationActive(AnimationKind animationKind)
     {
         return animationKind switch
         {
+            AnimationKind.Distortion => Distortion is { Animating: true },
             AnimationKind.Shake => _shake is not null,
             AnimationKind.Fade => _fadeAnimation is not null,
             AnimationKind.Move => _moveAnimation is not null,
@@ -181,6 +184,14 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
     }
 
     protected void PushQuad(RenderContext context, DrawBatch batch, in QuadPrimitive quad, Texture texture, ScreenRectU? scissor)
+    {
+        if (Distortion is { } distortion && distortion.Strength != 0)
+            distortion.Draw(this, context, batch, quad, texture, scissor);
+        else
+            PushQuadCore(context, batch, quad, texture, scissor);
+    }
+
+    internal void PushQuadCore(RenderContext context, DrawBatch batch, in QuadPrimitive quad, Texture texture, ScreenRectU? scissor)
     {
         Texture alphaMask = context.WhiteTexture;
         var maskParameters = AlphaMaskParameters.Unmasked;

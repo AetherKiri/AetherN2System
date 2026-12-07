@@ -14,12 +14,13 @@ internal readonly struct PrimitiveTemplate(ushort[] indices, uint verticesPerIns
 internal readonly ref struct PrimitiveSlice<TVertex>(
     GpuListSlice<TVertex> vertices,
     GpuListSlice<ushort> indices,
-    uint indexBase)
+    uint indexBase, uint vertexBase)
     where TVertex : unmanaged
 {
     public readonly GpuListSlice<TVertex> Vertices = vertices;
     public readonly GpuListSlice<ushort> Indices = indices;
     public readonly uint IndexBase = indexBase;
+    public readonly uint VertexBase = vertexBase;
 }
 
 internal sealed class PrimitiveBatch<TVertex> : IDisposable
@@ -66,15 +67,20 @@ internal sealed class PrimitiveBatch<TVertex> : IDisposable
         GpuListSlice<TVertex> dstVertices = _vertices.Append((uint)vertices.Length);
         vertices.CopyTo(dstVertices.Data);
         GpuListSlice<ushort> dstIndices = _indices.Append(_template.IndicesPerInstance);
+        // Each draw can address 65,536 vertices. Dense sprite effects can span several
+        // draws in one frame, so restart indices at a primitive boundary in each page.
+        uint instancesPerPage = 65536 / _template.VerticesPerInstance;
+        uint firstVertex = (oldCount % instancesPerPage) * _template.VerticesPerInstance;
+        uint vertexBase = oldCount * _template.VerticesPerInstance - firstVertex;
         for (int i = 0; i < dstIndices.Data.Length; i++)
         {
-            dstIndices.Data[i] = (ushort)(_template.Indices[i] + oldCount * vertices.Length);
+            dstIndices.Data[i] = (ushort)(_template.Indices[i] + firstVertex);
         }
 
         return new PrimitiveSlice<TVertex>(
             dstVertices,
             dstIndices,
-            oldCount * _template.IndicesPerInstance
+            oldCount * _template.IndicesPerInstance, vertexBase
         );
 
         static void unexpectedLength()

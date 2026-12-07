@@ -61,6 +61,7 @@ public sealed class NsScriptVM
 {
     private readonly Log _log;
     private readonly NsxModuleLocator _moduleLocator;
+    private readonly Dictionary<NsxModule, MediaSaveLayout?> _mediaSaveLayouts = new();
     private readonly bool _translatedLegacyNps;
     private readonly Dictionary<string, NsxModule> _loadedModules;
     private readonly Dictionary<string, NsxModule> _scopedSceneModules = new();
@@ -355,11 +356,24 @@ public sealed class NsScriptVM
         };
         int frames = ReadSaveCount(reader, 4096);
         bool resolveCaller = false;
+        var migrations = new List<(int Index, NsxModule Current, MediaSaveLayout Layout)>();
         for (int i = 0; i < frames; i++)
         {
             NsxModule module = ReadSaveModule(reader, out bool source);
-            if (version == 3)
-                VerifySaveHash(reader, GetSaveLayoutHash(module), $"The saved bytecode layout for '{module.Name}' has changed.");
+            byte[]? savedHash = version == 3 ? reader.ReadBytes(NsxConstants.SaveLayoutHashSize) : null;
+            if (savedHash is null || !savedHash.AsSpan().SequenceEqual(GetSaveLayoutHash(module)))
+            {
+                if (source && !_mediaSaveLayouts.TryGetValue(module, out _))
+                    _mediaSaveLayouts[module] = _moduleLocator.GetMediaSaveLayout(module, GlobalsLookup);
+                if (_mediaSaveLayouts.TryGetValue(module, out var layout) && layout is not null
+                    && (savedHash is null || savedHash.AsSpan().SequenceEqual(GetSaveLayoutHash(layout.Previous))))
+                {
+                    migrations.Add((i, module, layout));
+                    module = layout.Previous;
+                }
+                else if (savedHash is not null)
+                    throw new InvalidDataException($"The saved bytecode layout for '{module.Name}' has changed.");
+            }
             ushort subroutine = reader.ReadUInt16();
             Subroutine routine;
             try { routine = module.GetSubroutine(subroutine); }
@@ -404,6 +418,16 @@ public sealed class NsScriptVM
             };
             frame.QuotedArguments = ReadQuotedArguments(frame.RuntimeInfo, version == 1 ? null : reader);
             state.CallFrameStack.Push(frame);
+        }
+        // Finish the older chapter-return checks in their own instruction coordinates first.
+        foreach (var (index, current, layout) in migrations)
+        {
+            ref CallFrame frame = ref state.CallFrameStack[index];
+            frame = new CallFrame(current, frame.SubroutineIndex, layout.Map(frame.ProgramCounter))
+            {
+                EndPosition = frame.EndPosition is { } end ? layout.Map(end) : null,
+                HasCallScope = frame.HasCallScope, QuotedArguments = frame.QuotedArguments
+            };
         }
         int values = ReadSaveCount(reader, 1_000_000);
         for (int i = 0; i < values; i++)

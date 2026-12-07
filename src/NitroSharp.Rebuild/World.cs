@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using NitroSharp.Common;
 using NitroSharp.NsScript;
 using NitroSharp.Input;
+using NitroSharp.Graphics;
 using NitroSharp.NsScript.VM;
 using System.IO;
 using NitroSharp.Saving;
@@ -18,6 +19,8 @@ internal sealed class World : EntityScope
     private readonly Dictionary<Key, string> _shortcuts = [];
     private TimeSpan? _lastShortcut;
     private Process? _systemMenu;
+    private Video? _fullscreenMovie;
+    internal bool InFullscreenMovie => _fullscreenMovie is { IsPendingDestruction: false };
     private NsScriptThreadState? _pendingReset;
     private NativeSaveMenu? _nativeSaveMenu;
     private bool _nativeMenuRequested;
@@ -48,6 +51,7 @@ internal sealed class World : EntityScope
         }
 
         _newEntities.Add(entity);
+        if (entity is Video { Fullscreen: true } movie) _fullscreenMovie = movie;
         if (!enableNextFrame) _preserveEnabled.Add(entity);
         if (entity is Process process)
         {
@@ -215,6 +219,14 @@ internal sealed class World : EntityScope
     public void Update(GameContext ctx)
     {
         _context = ctx;
+        if (_fullscreenMovie is { IsPendingDestruction: false } movie)
+        {
+            if (ctx.InputContext.ConsumeMovieInterrupt() && movie.AllowFullscreenSkip)
+                movie.Request(NsEntityAction.Stop);
+            movie.Update(ctx);
+            return;
+        }
+        _fullscreenMovie = null;
         if (_nativeSaveMenu is { } nativeMenu)
         {
             bool close = nativeMenu.Update(ctx);
@@ -396,6 +408,7 @@ internal sealed class World : EntityScope
 
     public void Render(GameContext ctx)
     {
-        CurrentProcess.RenderAll(ctx);
+        if (_fullscreenMovie is { IsPendingDestruction: false } movie) movie.Render(ctx);
+        else CurrentProcess.RenderAll(ctx);
     }
 }

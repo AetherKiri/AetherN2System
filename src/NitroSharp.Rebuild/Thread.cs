@@ -141,6 +141,10 @@ internal sealed class Thread : Entity, IVmThread
                 { Videos = targets.ToArray(), Audio = audioTargets.ToArray(), AllowMovieSkip = allowSkip });
     }
 
+    internal void WaitForFullscreenMovie(Video video, bool allowSkip)
+        => Wait(new WaitOperation(WaitCondition.MediaCompleted, null, null)
+            { Videos = [video], AllowMovieSkip = allowSkip });
+
     internal void WaitForEntityActions(in EntityQuery query, TimeSpan? deadline = null)
     {
         var targets = new HashSet<Entity>();

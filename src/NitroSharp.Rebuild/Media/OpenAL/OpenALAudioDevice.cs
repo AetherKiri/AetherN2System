@@ -177,7 +177,10 @@ internal sealed class OpenALAudioDevice : AudioDevice
 internal sealed class OpenALAudioSource : AudioSource
 {
     private readonly OpenALAudioDevice _device;
-    private uint _source;
+    private readonly uint[] _channels;
+    private uint _source => _channels[0];
+    private readonly uint[] _rightBuffers;
+    private float _pan, _rate = 1;
     private readonly uint[] _buffers;
     private readonly int _bufferSize;
     private readonly Dictionary<uint, int> _queuedSizes = [];
@@ -196,8 +199,12 @@ internal sealed class OpenALAudioSource : AudioSource
         _device = device;
         _bufferSize = Math.Max(4, size / 4 * 4);
         _buffers = new uint[Math.Max(2, count)];
-        alGenSources(1, out _source);
+        _channels = new uint[device.AudioParameters.ChannelCount == 2 ? 2 : 1];
+        _rightBuffers = _channels.Length == 2 ? new uint[_buffers.Length] : [];
+        alGenSources(_channels.Length, _channels);
+        if (_source == 0) throw new InvalidOperationException("OpenAL could not allocate playback sources.");
         alGenBuffers(_buffers.Length, _buffers);
+        if (_rightBuffers.Length > 0) alGenBuffers(_rightBuffers.Length, _rightBuffers);
     }
 
     private void Activate() => _device.Activate();
@@ -243,8 +250,51 @@ internal sealed class OpenALAudioSource : AudioSource
             {
                 Activate();
                 _volume = Math.Max(0, value);
-                alSourcef(_source, AL_GAIN, _volume);
+                ApplyBalance();
             }
+        }
+    }
+
+    public override float Pan
+    {
+        get => _pan;
+        set
+        {
+            lock (OpenALAudioDevice.Sync)
+            {
+                Activate();
+                _pan = Math.Clamp(value, -1, 1);
+                ApplyBalance();
+            }
+        }
+    }
+
+    public override float PlaybackRate
+    {
+        get => _rate;
+        set
+        {
+            lock (OpenALAudioDevice.Sync)
+            {
+                Activate();
+                _rate = value;
+                foreach (uint channel in _channels) alSourcef(channel, AL_PITCH, value);
+            }
+        }
+    }
+
+    private void ApplyBalance()
+    {
+        if (_channels.Length == 2)
+        {
+            alSourcef(_source, AL_GAIN, _volume * PanGain(_pan));
+            alSourcef(_channels[1], AL_GAIN, _volume * PanGain(-_pan));
+        }
+        else
+        {
+            alSourcef(_source, AL_GAIN, _volume);
+            alSourcei(_source, AL_SOURCE_RELATIVE, 1);
+            alSource3f(_source, AL_POSITION, _pan, 0, -MathF.Sqrt(1 - _pan * _pan));
         }
     }
 
@@ -263,8 +313,10 @@ internal sealed class OpenALAudioSource : AudioSource
 
     private async Task Consume(PipeReader reader, CancellationToken cancel)
     {
-        var free = new Queue<uint>(_buffers);
+        var free = new Queue<int>();
+        for (int i = 0; i < _buffers.Length; i++) free.Enqueue(i);
         var bytes = new byte[_bufferSize];
+        var right = _channels.Length == 2 ? new byte[_bufferSize] : null;
         try
         {
             while (!cancel.IsCancellationRequested)
@@ -273,13 +325,24 @@ internal sealed class OpenALAudioSource : AudioSource
                 {
                     Activate();
                     alGetSourcei(_source, AL_BUFFERS_PROCESSED, out int processed);
+                    if (_channels.Length == 2)
+                    {
+                        alGetSourcei(_channels[1], AL_BUFFERS_PROCESSED, out int rightProcessed);
+                        processed = Math.Min(processed, rightProcessed);
+                    }
                     while (processed-- > 0)
                     {
                         uint buffer = 0;
                         alSourceUnqueueBuffers(_source, 1, ref buffer);
                         if (_queuedSizes.Remove(buffer, out int size))
                             _bytesPlayed += size;
-                        free.Enqueue(buffer);
+                        int index = Array.IndexOf(_buffers, buffer);
+                        if (_channels.Length == 2)
+                        {
+                            uint rightBuffer = 0;
+                            alSourceUnqueueBuffers(_channels[1], 1, ref rightBuffer);
+                        }
+                        free.Enqueue(index);
                     }
                 }
                 if (free.Count == 0 || _paused || _hostPaused)
@@ -298,24 +361,26 @@ internal sealed class OpenALAudioSource : AudioSource
                     lock (OpenALAudioDevice.Sync)
                     {
                         Activate();
-                        uint buffer = free.Dequeue();
-                        alBufferData(
-                            buffer,
-                            _device.AudioParameters.ChannelCount == 2
-                                ? AL_FORMAT_STEREO16
-                                : AL_FORMAT_MONO16,
-                            bytes,
-                            count,
-                            (int)_device.AudioParameters.SampleRate
-                        );
+                        int index = free.Dequeue();
+                        uint buffer = _buffers[index];
+                        int sampleRate = (int)_device.AudioParameters.SampleRate;
+                        _current = MemoryMarshal.Cast<byte, short>(bytes.AsSpan(0, count)).ToArray();
+                        if (right is not null)
+                        {
+                            // Separate stereo buses keep the authored balance responsive even for
+                            // PCM already queued at the device, without spatialising a stereo asset.
+                            SplitStereo(bytes, right, count);
+                            uint rightBuffer = _rightBuffers[index];
+                            alBufferData(rightBuffer, AL_FORMAT_STEREO16, right, count, sampleRate);
+                            alSourceQueueBuffers(_channels[1], 1, ref rightBuffer);
+                        }
+                        alBufferData(buffer, right is null ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16,
+                            bytes, count, sampleRate);
                         _queuedSizes[buffer] = count;
                         alSourceQueueBuffers(_source, 1, ref buffer);
-                        _current = MemoryMarshal
-                            .Cast<byte, short>(bytes.AsSpan(0, count))
-                            .ToArray();
                         alGetSourcei(_source, AL_SOURCE_STATE, out int state);
                         if (state != AL_PLAYING && !_paused && !_hostPaused)
-                            alSourcePlay(_source);
+                            alSourcePlayv(_channels.Length, _channels);
                     }
                 }
                 else
@@ -330,6 +395,17 @@ internal sealed class OpenALAudioSource : AudioSource
         catch (Exception e)
         {
             _failure = e;
+        }
+    }
+
+    private static void SplitStereo(byte[] left, byte[] right, int count)
+    {
+        var leftSamples = MemoryMarshal.Cast<byte, short>(left.AsSpan(0, count));
+        var rightSamples = MemoryMarshal.Cast<byte, short>(right.AsSpan(0, count));
+        for (int i = 1; i < leftSamples.Length; i += 2)
+        {
+            rightSamples[i] = leftSamples[i];
+            leftSamples[i] = 0;
         }
     }
 
@@ -357,12 +433,12 @@ internal sealed class OpenALAudioSource : AudioSource
         {
             Activate();
             if (_paused || _hostPaused)
-                alSourcePause(_source);
+                alSourcePausev(_channels.Length, _channels);
             else
             {
                 alGetSourcei(_source, AL_BUFFERS_QUEUED, out int queued);
                 if (queued > 0)
-                    alSourcePlay(_source);
+                    alSourcePlayv(_channels.Length, _channels);
             }
         }
     }
@@ -384,12 +460,15 @@ internal sealed class OpenALAudioSource : AudioSource
         lock (OpenALAudioDevice.Sync)
         {
             Activate();
-            alSourceStop(_source);
-            alGetSourcei(_source, AL_BUFFERS_QUEUED, out int queued);
-            while (queued-- > 0)
+            alSourceStopv(_channels.Length, _channels);
+            foreach (uint channel in _channels)
             {
-                uint unused = 0;
-                alSourceUnqueueBuffers(_source, 1, ref unused);
+                alGetSourcei(channel, AL_BUFFERS_QUEUED, out int queued);
+                while (queued-- > 0)
+                {
+                    uint unused = 0;
+                    alSourceUnqueueBuffers(channel, 1, ref unused);
+                }
             }
             _queuedSizes.Clear();
             _current = [];
@@ -404,9 +483,10 @@ internal sealed class OpenALAudioSource : AudioSource
         lock (OpenALAudioDevice.Sync)
         {
             Activate();
-            alDeleteSources(1, ref _source);
+            alDeleteSources(_channels.Length, _channels);
             alDeleteBuffers(_buffers.Length, _buffers);
-            _source = 0;
+            if (_rightBuffers.Length > 0) alDeleteBuffers(_rightBuffers.Length, _rightBuffers);
+            Array.Clear(_channels);
         }
         return default;
     }

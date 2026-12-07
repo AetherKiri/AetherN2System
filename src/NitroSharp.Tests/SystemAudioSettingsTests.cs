@@ -30,6 +30,27 @@ public sealed class SystemAudioSettingsTests
     }
 
     [Fact]
+    public void ReplacingAnAudioRampUsesItsCurrentValueAndRestoresItsRemainingTime()
+    {
+        var pan = new AudioRamp(-1);
+        pan.Start(1, TimeSpan.FromMilliseconds(1000), NsEaseFunction.Linear);
+        pan.Advance(250);
+        Assert.Equal(-.5f, pan.Value);
+        pan.Start(.5f, TimeSpan.FromMilliseconds(200), NsEaseFunction.Linear);
+        pan.Advance(50);
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        pan.Write(writer);
+        stream.Position = 0;
+        using var reader = new BinaryReader(stream);
+        var restored = AudioRamp.Read(reader);
+        Assert.Equal(-.25f, restored.Value);
+        Assert.True(restored.Advance(150));
+        Assert.Equal(.5f, restored.Value);
+        Assert.False(restored.Advance(1));
+    }
+
+    [Fact]
     public void MissingSettingsDefaultToFullVolumeAndExplicitZeroRemainsMuted()
     {
         Assert.Equal(1, SystemAudioSettings.CalculateGain(null, null));

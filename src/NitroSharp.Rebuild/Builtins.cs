@@ -195,6 +195,18 @@ internal sealed partial class Builtins : BuiltInFunctions
         _world.AddEntity(effect);
     }
 
+    public override void DrawEffect(in EntityQuery query, TimeSpan duration, string effect, int start, int end, NsEaseFunction ease)
+    {
+        if (!Enum.TryParse(effect.Trim(), true, out DistortionKind kind) || !Enum.IsDefined(kind))
+        {
+            _log.Warn($"Unknown DrawEffect '{effect}'.");
+            return;
+        }
+        foreach (Entity entity in Query(query))
+            if (entity is RenderItem item)
+                item.Distortion = new SpriteDistortion(kind, start, end, AdjustDuration(duration), ease);
+    }
+
     public override void CreateSurface(in EntityPath path, int priority, uint width, uint height, bool transparent)
     {
         RenderContext render = _ctx.RenderContext;
@@ -303,6 +315,30 @@ internal sealed partial class Builtins : BuiltInFunctions
         try { video.WithPosition(_ctx.RenderContext, x, y); video.Start(); }
         catch { video.Dispose(); throw; }
         _world.AddEntity(video);
+    }
+
+    public override void MoviePlay(string source, bool allowSkip)
+    {
+        // Retail scripts also reference optional promotional movies from other editions.
+        Stream? input = _ctx.Content.TryOpenStream(source);
+        if (input is null && _ctx.Profile.NpaScheme == "muramasa"
+            && source.Equals("dx/mv_smg_PV.ngs", StringComparison.OrdinalIgnoreCase))
+        {
+            source = "dx/mvPV.ngs";
+            input = _ctx.Content.TryOpenStream(source);
+        }
+        if (input is null)
+        {
+            _log.Warn($"MoviePlay could not open '{source}'.");
+            return;
+        }
+        var video = new Video(EntityName.Parse("fullscreen-movie"), CurrentThread.EntityContext,
+            int.MaxValue, input, _ctx.RenderContext.GraphicsDevice, _ctx.AudioContext, false, false)
+            { SourcePath = source, Fullscreen = true, AllowFullscreenSkip = allowSkip };
+        try { video.Start(); }
+        catch { video.Dispose(); throw; }
+        _world.AddEntity(video);
+        CurrentThread.WaitForFullscreenMovie(video, allowSkip);
     }
 
     public override void WaitPlay(in EntityQuery query, bool allowSkip = false) => CurrentThread.WaitForMedia(query, allowSkip);
@@ -786,6 +822,20 @@ internal sealed partial class Builtins : BuiltInFunctions
         foreach (Entity entity in Query(query))
             if (entity is AudioEntity audio)
                 audio.SetLoopRegion(loopStart, loopEnd);
+    }
+
+    public override void SetPan(in EntityQuery query, TimeSpan duration, NsRational pan, NsEaseFunction ease)
+    {
+        foreach (Entity entity in Query(query))
+            if (entity is AudioEntity audio)
+                audio.SetPan(pan, AdjustDuration(duration), ease);
+    }
+
+    public override void SetFrequency(in EntityQuery query, TimeSpan duration, NsRational rate, NsEaseFunction ease)
+    {
+        foreach (Entity entity in Query(query))
+            if (entity is AudioEntity audio)
+                audio.SetFrequency(rate, AdjustDuration(duration), ease);
     }
 
     public override void SetVolume(in EntityQuery query, TimeSpan duration, NsRational volume)

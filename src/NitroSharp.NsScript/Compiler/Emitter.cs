@@ -337,6 +337,14 @@ internal ref struct Emitter
 
     private void EmitFunctionCall(FunctionCallExpression callExpression)
     {
+        int start = _code.Position;
+        EmitFunctionCallCore(callExpression);
+        if (callExpression.TargetName.Value is "DrawEffect" or "MoviePlay")
+            _context.Compilation.RecordMediaCall?.Invoke(_module.SourceFile.Name, start, _code.Position);
+    }
+
+    private void EmitFunctionCallCore(FunctionCallExpression callExpression)
+    {
         LookupResult lookupResult = _checker.LookupFunction(callExpression, callExpression.TargetName);
         if (lookupResult.IsEmpty)
         {

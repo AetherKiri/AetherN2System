@@ -39,7 +39,7 @@ namespace NitroSharp.Saving
                 : throw new InvalidOperationException($"Save references an entity outside the scene: {entity.GetAbsolutePath()}");
             using var output = new MemoryStream();
             using var writer = new BinaryWriter(output, Encoding.UTF8, leaveOpen: true);
-            writer.Write(-4);
+            writer.Write(-5);
             writer.Write(entities.Count);
             foreach (Entity entity in entities)
             {
@@ -86,7 +86,12 @@ namespace NitroSharp.Saving
                         writer.Write(mask.IsContainer);
                         break;
                 }
-                if (entity is RenderItem render) render.WriteRenderSave(writer);
+                if (entity is RenderItem render)
+                {
+                    render.WriteRenderSave(writer);
+                    writer.Write(render.Distortion is not null);
+                    render.Distortion?.Write(writer);
+                }
             }
             writer.Write(process.Aliases.SaveEntries.Count);
             foreach (var entry in process.Aliases.SaveEntries)
@@ -112,7 +117,8 @@ namespace NitroSharp.Saving
             using var input = new MemoryStream(data, writable: false);
             using var reader = new BinaryReader(input, Encoding.UTF8);
             int count = reader.ReadInt32();
-            bool hasRetirement = count == -4;
+            bool hasMediaEffects = count == -5;
+            bool hasRetirement = hasMediaEffects || count == -4;
             bool hasHideable = count == -3 || hasRetirement;
             bool extended = count == -2 || hasHideable;
             if (extended) count = SaveIO.ReadCount(reader, 100_000);
@@ -149,8 +155,8 @@ namespace NitroSharp.Saving
                         Kind.DialoguePage => ReadPage(),
                         Kind.TextBlock => TextBlock.ReadTextSave(name, parent!, priority, reader, ctx),
                         Kind.FrameSequence => FrameSequence.ReadSequenceSave(name, parent, priority, reader, ctx),
-                        Kind.Audio => AudioEntity.ReadAudioSave(name, parent, reader, ctx),
-                        Kind.Video => Video.ReadVideoSave(name, parent, priority, reader, ctx),
+                        Kind.Audio => AudioEntity.ReadAudioSave(name, parent, reader, ctx, hasMediaEffects),
+                        Kind.Video => Video.ReadVideoSave(name, parent, priority, reader, ctx, hasMediaEffects),
                         Kind.Scrollbar => Scrollbar.ReadScrollbarSave(name, parent, priority, reader, ctx, resolve),
                         Kind.Choice => ChoiceEntity.ReadChoiceSave(name, parent, reader, resolve),
                         Kind.MouseState when parent is ChoiceEntity choice => new MouseStateEntity(name, choice) { IsVisible = reader.ReadBoolean() },
@@ -165,6 +171,8 @@ namespace NitroSharp.Saving
                     if (entity is Process p) process = p;
                     ctx.World.AddEntity(entity, enableNextFrame: false);
                     if (entity is RenderItem visual) visual.ReadRenderSave(reader, ctx, hasHideable, hasRetirement);
+                    if (entity is RenderItem distorted && hasMediaEffects && reader.ReadBoolean())
+                        distorted.Distortion = SpriteDistortion.Read(reader);
                     if (entity is TextBlock text) text.RestoreMuramasaChoicePosition(ctx);
                     if (enabled) entity.Enable(); else entity.Disable();
                     if (locked) entity.Request(NsEntityAction.Lock);
@@ -898,8 +906,9 @@ namespace NitroSharp.Media
             else if (elapsed > TimeSpan.Zero && elapsed > Duration) elapsed = Duration;
             w.Write(elapsed.Ticks); w.Write(_volume); w.Write(_fadeStart); w.Write(_fadeTarget);
             w.Write(_fadeDuration); w.Write(_fadeElapsed);
+            _pan.Write(w); _frequency.Write(w);
         }
-        internal static AudioEntity ReadAudioSave(EntityName name, Entity? parent, BinaryReader r, GameContext ctx)
+        internal static AudioEntity ReadAudioSave(EntityName name, Entity? parent, BinaryReader r, GameContext ctx, bool hasMediaEffects)
         {
             string path = r.ReadString(); var kind = (NsAudioKind)r.ReadInt32();
             var audio = new AudioEntity(name, parent,
@@ -914,6 +923,11 @@ namespace NitroSharp.Media
                 TimeSpan position = TimeSpan.FromTicks(r.ReadInt64());
                 audio._volume = r.ReadSingle(); audio._fadeStart = r.ReadSingle(); audio._fadeTarget = r.ReadSingle();
                 audio._fadeDuration = r.ReadSingle(); audio._fadeElapsed = r.ReadSingle(); audio.ApplyVolume();
+                if (hasMediaEffects)
+                {
+                    audio._pan = AudioRamp.Read(r);
+                    audio._frequency = AudioRamp.Read(r);
+                }
                 if (started)
                 {
                     var stream = audio.GetPlaybackStream();
@@ -949,19 +963,22 @@ namespace NitroSharp.Graphics
         internal void WriteVideoSave(BinaryWriter w)
         {
             w.Write(SourcePath ?? throw new NotSupportedException("Cannot save video without a source asset path."));
-            w.Write(SaveLoop); w.Write(_alpha); w.Write(_stopped); w.Write(_media.SavePaused || _restorePauseAfterFrame);
+            w.Write(SaveLoop); w.Write(_alpha); w.Write(Fullscreen); if (Fullscreen) w.Write(AllowFullscreenSkip);
+            w.Write(_stopped); w.Write(_media.SavePaused || _restorePauseAfterFrame);
             TimeSpan elapsed = Elapsed;
             if (SaveLoop && Duration > TimeSpan.Zero && elapsed >= Duration)
                 elapsed = TimeSpan.FromTicks(elapsed.Ticks % Duration.Ticks);
             elapsed = elapsed < TimeSpan.Zero ? TimeSpan.Zero : elapsed > Duration ? Duration : elapsed;
             w.Write(elapsed.Ticks);
         }
-        internal static Video ReadVideoSave(EntityName name, Entity? parent, int priority, BinaryReader r, GameContext ctx)
+        internal static Video ReadVideoSave(EntityName name, Entity? parent, int priority, BinaryReader r, GameContext ctx, bool hasMediaEffects)
         {
             string path = r.ReadString(); bool loop = r.ReadBoolean(), alpha = r.ReadBoolean();
+            bool fullscreen = hasMediaEffects && r.ReadBoolean();
+            bool allowSkip = fullscreen && r.ReadBoolean();
             Stream stream = ctx.Content.TryOpenStream(path) ?? throw new FileNotFoundException("Saved movie is missing.", path);
             var video = new Video(name, parent, priority, stream, ctx.RenderContext.GraphicsDevice,
-                ctx.AudioContext, loop, alpha) { SourcePath = path };
+                ctx.AudioContext, loop, alpha) { SourcePath = path, Fullscreen = fullscreen, AllowFullscreenSkip = allowSkip };
             try
             {
                 video._stopped = r.ReadBoolean(); bool paused = r.ReadBoolean();

@@ -113,7 +113,7 @@ internal sealed class Icon : IDisposable
                 )
             ),
             BufferBindings = new BufferBindings(slice.Vertices.Buffer, slice.Indices.Buffer),
-            Params = DrawParams.Indexed(0, slice.IndexBase, 6)
+            Params = DrawParams.Indexed(slice.VertexBase, slice.IndexBase, 6)
         });
     }
 

@@ -276,6 +276,19 @@ internal sealed class BuiltInFunctionDispatcher
             case BuiltInFunction.CreateMovie:
                 CreateMovie(ref args);
                 break;
+            case BuiltInFunction.DrawEffect:
+                _impl.DrawEffect(args.TakeEntityQuery(), args.TakeTimeSpan(), args.TakeString(),
+                    args.TakeInt(), args.TakeInt(), args.TakeEaseFunction());
+                break;
+            case BuiltInFunction.MoviePlay:
+                _impl.MoviePlay(args.TakeString(), args.TakeBool());
+                break;
+            case BuiltInFunction.SetPan:
+                _impl.SetPan(args.TakeEntityQuery(), args.TakeTimeSpan(), args.TakeRational(), args.TakeEaseFunction());
+                break;
+            case BuiltInFunction.SetFrequency:
+                _impl.SetFrequency(args.TakeEntityQuery(), args.TakeTimeSpan(), args.TakeRational(), args.TakeEaseFunction());
+                break;
             case BuiltInFunction.SetVolume:
                 SetVolume(ref args);
                 break;
@@ -1456,7 +1469,7 @@ internal sealed class BuiltInFunctionDispatcher
                 BuiltInType.BuiltInConstant
                     => EnumConversions.ToEaseFunction(val.AsBuiltInConstant()!.Value),
                 BuiltInType.Null => NsEaseFunction.Linear,
-                BuiltInType.String when val.AsString() == "nulll" => NsEaseFunction.Linear,
+                BuiltInType.String when val.AsString() is "nul" or "nulll" => NsEaseFunction.Linear,
                 // Native easing selects its linear default for an unset numeric variable (zero).
                 BuiltInType.Numeric when val.AsNumber() == 0 => NsEaseFunction.Linear,
                 _ => UnexpectedType<NsEaseFunction>(val.Type)

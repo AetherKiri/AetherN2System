@@ -112,6 +112,7 @@ internal sealed partial class Process : Entity
             }
 
             node.Update(ctx);
+            if (World.InFullscreenMovie) break;
         }
     }
 }

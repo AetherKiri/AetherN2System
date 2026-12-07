@@ -50,7 +50,7 @@ internal sealed class XAudio2AudioSource : AudioSource
             parameters.ChannelCount
         );
 
-        _sourceVoice = audioDevice.Device.CreateSourceVoice(waveFormat, VoiceFlags.NoSampleRateConversion);
+        _sourceVoice = audioDevice.Device.CreateSourceVoice(waveFormat, VoiceFlags.None, 8f);
         _sourceVoice.BufferStart += OnBufferStart;
         _sourceVoice.BufferEnd += OnBufferEnd;
 
@@ -74,6 +74,24 @@ internal sealed class XAudio2AudioSource : AudioSource
         int index = (int)((_currentBuffer.ToInt64() - _buffer.ToInt64()) / _bufferSize);
         int size = _actualBufferSizes[index];
         return new ReadOnlySpan<short>(_currentBuffer.ToPointer(), size / 2);
+    }
+
+    public override float PlaybackRate
+    {
+        get => _sourceVoice.FrequencyRatio;
+        set => _sourceVoice.FrequencyRatio = Math.Clamp(value, 1f / 1024, 8f);
+    }
+
+    public override float Pan
+    {
+        get => base.Pan;
+        set
+        {
+            if (base.Pan == value) return;
+            base.Pan = value;
+            if (_device.AudioParameters.ChannelCount == 2)
+                _sourceVoice.SetOutputMatrix(2, 2, [PanGain(value), 0, 0, PanGain(-value)]);
+        }
     }
 
     public override float Volume

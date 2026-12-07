@@ -14,6 +14,28 @@ namespace NitroSharp.NsScript.Tests;
 public sealed class SceneExecutionTests
 {
     [Fact]
+    public void AudioCommandsPreserveRelativeTargetsAndAuthoredTiming()
+    {
+        using var script = new ScriptFiles("""
+            chapter main {
+                SetPan("voice", 240, -1000, null);
+                SetFrequency("voice", 500, @500, null);
+            }
+            """, "");
+        var result = script.Run();
+        var pan = Assert.Single(result.PanChanges);
+        Assert.Equal("voice", pan.Query);
+        Assert.Equal(TimeSpan.FromMilliseconds(240), pan.Duration);
+        Assert.False(pan.Amount.IsDelta);
+        Assert.Equal(-1f, (float)pan.Amount);
+        var rate = Assert.Single(result.FrequencyChanges);
+        Assert.Equal("voice", rate.Query);
+        Assert.Equal(TimeSpan.FromMilliseconds(500), rate.Duration);
+        Assert.True(rate.Amount.IsDelta);
+        Assert.Equal(.5f, (float)rate.Amount);
+    }
+
+    [Fact]
     public void LargeSceneLoadsDialogueBeyondTheFirst64KiB()
     {
         // Keep the instructions in the compiled routine without executing the padding.
@@ -438,6 +460,12 @@ public sealed class SceneExecutionTests
 
     private sealed class TestBuiltins : BuiltInFunctions
     {
+        public List<(string Query, TimeSpan Duration, NsRational Amount)> PanChanges { get; } = [];
+        public List<(string Query, TimeSpan Duration, NsRational Amount)> FrequencyChanges { get; } = [];
+        public override void SetPan(in EntityQuery query, TimeSpan duration, NsRational pan, NsEaseFunction ease)
+            => PanChanges.Add((query.ToString(), duration, pan));
+        public override void SetFrequency(in EntityQuery query, TimeSpan duration, NsRational rate, NsEaseFunction ease)
+            => FrequencyChanges.Add((query.ToString(), duration, rate));
         public List<string> Choices { get; } = [];
         public List<int> ChoiceScopeDepths { get; } = [];
         public List<string> CallScopeEvents { get; } = [];
