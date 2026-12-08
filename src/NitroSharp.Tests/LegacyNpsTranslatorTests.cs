@@ -643,7 +643,7 @@ public sealed class LegacyNpsTranslatorTests
             var emitted = compilation.Emit(Directory.GetFiles(root, "*.nss").Select(path => compilation.GetSourceModule(Path.GetFileName(path))).ToArray(), root, "globals");
             Assert.Empty(emitted.Diagnostics);
             using var globals = File.OpenRead(Path.Combine(root, "globals"));
-            var vm = new NsScriptVM(new FileSystemNsxModuleLocator(root, root, Encoding.UTF8), globals);
+            var vm = new NsScriptVM(new FileSystemNsxModuleLocator(root, root, Encoding.UTF8), globals, translatedLegacyNps: true);
             var thread = vm.CreateThread("boot", "main")!.Value;
             for (int i = 0; i < 1000 && !thread.DoneExecuting; i++) vm.Tick(ref thread, builtins);
             Assert.True(thread.DoneExecuting);
@@ -815,7 +815,7 @@ public sealed class LegacyNpsTranslatorTests
             var emitted = compilation.Emit([compilation.GetSourceModule("menu.nss")], root, "globals");
             Assert.Empty(emitted.Diagnostics);
             using var globals = File.OpenRead(Path.Combine(root, "globals"));
-            var vm = new NsScriptVM(new FileSystemNsxModuleLocator(root, root, Encoding.UTF8), globals);
+            var vm = new NsScriptVM(new FileSystemNsxModuleLocator(root, root, Encoding.UTF8), globals, translatedLegacyNps: true);
             var thread = vm.CreateThread("menu", "main")!.Value;
             var builtins = new PlaybackBuiltins();
             for (int i = 0; i < 300 && !thread.DoneExecuting; i++) vm.Tick(ref thread, builtins);

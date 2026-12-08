@@ -243,6 +243,25 @@ namespace NitroSharp.Media
             }
         }
 
+        private static unsafe int FindAudioStream(AVFormatContext* context, out double duration)
+        {
+            int index = ffmpeg.av_find_best_stream(context, AVMediaType.AVMEDIA_TYPE_AUDIO, -1, -1, null, 0);
+            duration = 0;
+            if (index >= 0)
+            {
+                AVStream* stream = context->streams[index];
+                duration = Math.Max(0, stream->duration * stream->time_base.ToDouble());
+            }
+            return index;
+        }
+
+        internal static unsafe TimeSpan ProbeAudioDuration(Stream input)
+        {
+            using var context = new FormatContext(input);
+            FindAudioStream(context.Inner, out double duration);
+            return TimeSpan.FromSeconds(duration);
+        }
+
         public unsafe MediaStream(
             Stream stream,
             GraphicsDevice? graphicsDevice,
@@ -265,17 +284,7 @@ namespace NitroSharp.Media
 
             if (audioSource is not null)
             {
-                audioStreamId = ffmpeg.av_find_best_stream(
-                    ctx,
-                    AVMediaType.AVMEDIA_TYPE_AUDIO,
-                    -1, -1,
-                    null, 0
-                );
-                if (audioStreamId >= 0)
-                {
-                    AVStream* s = ctx->streams[audioStreamId];
-                    duration = Math.Max(duration, s->duration * s->time_base.ToDouble());
-                }
+                audioStreamId = FindAudioStream(ctx, out duration);
             }
             if (graphicsDevice is not null)
             {

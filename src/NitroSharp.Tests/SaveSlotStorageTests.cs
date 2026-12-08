@@ -8,6 +8,25 @@ namespace NitroSharp.Tests;
 public sealed class SaveSlotStorageTests
 {
     [Fact]
+    public void ExplicitArchiveAliasReadsOldSlotsAndKeepsNewSlotsInTheActiveProduct()
+    {
+        string dir = Directory.CreateTempSubdirectory("n2-import-").FullName;
+        try
+        {
+            new SaveSlotStorage(dir, "old-folder", "Default").Write(8, [1, 2]);
+            var storage = new SaveSlotStorage(dir, "renamed-folder", "Default", "old-folder");
+            Assert.True(storage.Exists(8));
+            Assert.Equal(new byte[] { 1, 2 }, storage.Read(8));
+            Assert.False(new SaveSlotStorage(dir, "renamed-folder", "Other", "old-folder").Exists(8));
+            Assert.False(new SaveSlotStorage(dir, "renamed-folder", "Default", "unrelated").Exists(8));
+            storage.Write(9, [3, 4]);
+            Assert.True(new SaveSlotStorage(dir, "renamed-folder", "Default").Exists(9));
+            Assert.False(new SaveSlotStorage(dir, "old-folder", "Default").Exists(9));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
     public void DifferentGamesAndProfilesKeepSeparateSlotsInsideSharedHostDirectory()
     {
         string root = Path.GetTempPath();

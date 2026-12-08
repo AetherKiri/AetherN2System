@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace NitroSharp.Input;
 
@@ -29,6 +30,8 @@ public abstract class InputSnapshot
 
     public bool IsKeyDown(Key key)
         => _newKeys.Contains(key);
+
+    internal ReadOnlySpan<Key> PressedKeys => CollectionsMarshal.AsSpan(_newKeys);
 
     public bool MouseState(MouseButton button)
         => _mouseState[(int)button];

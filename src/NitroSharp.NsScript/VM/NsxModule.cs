@@ -112,7 +112,9 @@ public sealed class NsxModule
         if (subroutine.IsEmpty)
         {
             CodeOffset subStart = _subroutineOffsets[index];
-            subroutine = new Subroutine(_codeSection, subStart);
+            int end = index + 1 < _subroutineOffsets.Length ? _subroutineOffsets[index + 1]
+                : _codeSection.Length - NsxConstants.TableEndMarker.Length;
+            subroutine = new Subroutine(_codeSection, subStart, end);
         }
 
         return subroutine;
@@ -127,7 +129,9 @@ public sealed class NsxModule
     public bool TryLookupSubroutineIndex(string name, out int index)
         => _subroutineMap.TryGetValue(name, out index);
 
-    public TextSpan? GetSourceSpan(CodeOffset codeOffset)
+    public TextSpan? GetSourceSpan(CodeOffset codeOffset) => GetSourceMapping(codeOffset)?.SourceSpan;
+
+    internal SourceMapping? GetSourceMapping(CodeOffset codeOffset)
     {
         int lower = 0;
         int upper = _sourceMappings.Length - 1;
@@ -140,7 +144,7 @@ public sealed class NsxModule
             if (codeOffset >= mapping.BytecodeSpan.Start &&
                 codeOffset < mapping.BytecodeSpan.End)
             {
-                return mapping.SourceSpan;
+                return mapping;
             }
 
             if (codeOffset < mapping.BytecodeSpan.Start)
@@ -376,9 +380,18 @@ public readonly struct Subroutine
     public bool IsEmpty => _bytecode.IsEmpty;
 
     public Subroutine(byte[] codeSection, CodeOffset subStart)
+        : this(codeSection, subStart, subStart + sizeof(ushort) +
+            BinaryPrimitives.ReadUInt16LittleEndian(codeSection.AsSpan(subStart))) { }
+
+    internal Subroutine(byte[] codeSection, int subStart, int end)
     {
-        var reader = new BufferReader(codeSection.AsSpan(subStart));
+        var data = codeSection.AsSpan(subStart, end - subStart);
+        var reader = new BufferReader(data);
         int size = reader.ReadUInt16LE();
+        // SUB has full-width routine boundaries. The embedded size and dialogue
+        // offsets wrap at 64 KiB in large battle scripts, including existing NSX files.
+        if (size != (ushort)(data.Length - sizeof(ushort)))
+            throw new InvalidDataException("Subroutine size disagrees with the module directory.");
         int dialogueBlockCount = reader.ReadUInt16LE();
         int[] dialogueBlockOffsets = new int[dialogueBlockCount];
         for (int i = 0; i < dialogueBlockCount; i++)
@@ -389,10 +402,13 @@ public readonly struct Subroutine
         BytecodeStart = subStart + reader.Position;
         // The stored size starts after the size field and includes the dialogue
         // count and offsets. BytecodeStart is already past that table.
-        int bytecodeSize = size - (reader.Position - sizeof(ushort));
-        if (bytecodeSize < 0)
-            throw new InvalidDataException("Subroutine size is smaller than its dialogue offset table.");
+        int bytecodeSize = end - BytecodeStart;
         _bytecode = codeSection.AsMemory(BytecodeStart, bytecodeSize);
+        if (bytecodeSize > ushort.MaxValue && dialogueBlockCount != 0)
+        {
+            DialogueBlocks = ReadLargeDialogueTable(data, subStart, reader.Position, dialogueBlockOffsets);
+            return;
+        }
         var dialogueBlocks = ImmutableArray.CreateBuilder<CompiledDialogueBlock>(dialogueBlockCount);
         for (int i = 0; i < dialogueBlockCount; i++)
         {
@@ -403,7 +419,36 @@ public readonly struct Subroutine
         DialogueBlocks = dialogueBlocks.ToImmutable();
     }
 
+    private static ImmutableArray<CompiledDialogueBlock> ReadLargeDialogueTable(
+        ReadOnlySpan<byte> data, int subStart, int codeStart, int[] offsets)
+    {
+        // All dialogue records are contiguous after the executable instructions.
+        // Accept a starting page only if every offset and the end of the routine agree.
+        for (long start = codeStart + offsets[0]; start < data.Length; start += 1 << 16)
+        {
+            var reader = new BufferReader(data) { Position = (int)start };
+            var blocks = ImmutableArray.CreateBuilder<CompiledDialogueBlock>(offsets.Length);
+            try
+            {
+                foreach (int offset in offsets)
+                {
+                    if (reader.Position >= data.Length || (ushort)(reader.Position - codeStart) != offset) break;
+                    var block = new CompiledDialogueBlock(ref reader, subStart);
+                    if (reader.Position >= data.Length || (Opcode)reader.ReadByte() != Opcode.Return) break;
+                    blocks.Add(block);
+                }
+                if (blocks.Count == offsets.Length && reader.Position == data.Length) return blocks.MoveToImmutable();
+            }
+            catch (Exception e) when (e is InvalidOperationException or InvalidDataException or ArgumentOutOfRangeException)
+            {
+                // The low 16 bits can also point into executable instructions.
+            }
+        }
+        throw new InvalidDataException("Dialogue offsets do not match the records in this subroutine.");
+    }
+
     public CodeOffset BytecodeStart { get; }
+    internal CodeOffset BytecodeEnd => BytecodeStart + _bytecode.Length;
     public ImmutableArray<CompiledDialogueBlock> DialogueBlocks { get; }
 }
 
@@ -441,7 +486,7 @@ public abstract class CompiledDialogueBlockPart
             Kind.Markup => new Markup(ref reader),
             Kind.BlankLine => BlankLine.Instance,
             Kind.CodeBlock => new CodeBlock(ref reader, subroutineStart),
-            _ => throw ThrowHelper.UnexpectedValueOf<Kind>()
+            _ => throw new InvalidDataException("Invalid dialogue part kind.")
         };
     }
 

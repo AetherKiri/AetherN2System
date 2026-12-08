@@ -72,5 +72,17 @@ chapter main
     WaitKey();
     Delete("surface_snapshot");
     WaitKey();
+    Delete("*");
+    CreateColor("half", 2, 160, 0, 160, 180, "RED");
+    CreateSurface("overlay", 5, 320, 180, true);
+    CreateEffect("capture", 4, 0, 0, 320, 180, "Plain");
+    SetSurface("capture", "overlay");
+    Request("capture", Passive);
+    Draw();
+    SetSurface("capture", "null");
+    Delete("capture");
+    Delete("half");
+    CreateColor("backdrop", 1, 0, 0, 320, 180, "BLUE");
+    WaitKey();
     Exit();
 }

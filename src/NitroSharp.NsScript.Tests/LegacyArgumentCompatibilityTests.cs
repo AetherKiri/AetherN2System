@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using NitroSharp.NsScript.Compiler;
+using NitroSharp.NsScript.Primitives;
 using NitroSharp.NsScript.VM;
 using Xunit;
 
@@ -44,7 +45,7 @@ public sealed class LegacyArgumentCompatibilityTests
     public void QueryStillRejectsEmbeddedAliasPrefixes(string input) => Assert.Null(EntityQuery.TryParse(input));
 
     [Fact]
-    public void WaitActionRecognizesOnlyTheShippedNullTypoAndAliasPrefixNormalizes()
+    public void RetailScriptsPreserveWaitsAliasesAndDefaultMovementEasing()
     {
         string root = Path.Combine(Path.GetTempPath(), "ns-legacy-arguments-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -57,6 +58,8 @@ public sealed class LegacyArgumentCompatibilityTests
                     WaitAction("panel", 250);
                     SetAlias("sprite", "@background");
                     Fade("@@OnBG01", 0, 0, null, false);
+                    $CPAzi_S = nul;
+                    Move("@CPAzi", 0, -189, @0, $CPAzi_S, false);
                 }
                 """, Encoding.UTF8);
             var compilation = new Compilation(root, Encoding.UTF8);
@@ -71,6 +74,7 @@ public sealed class LegacyArgumentCompatibilityTests
             Assert.Equal(new TimeSpan?[] { null, null, TimeSpan.FromMilliseconds(250) }, builtins.Timeouts);
             Assert.Equal("background", Assert.Single(builtins.Aliases).Value);
             Assert.Equal("@@OnBG01", Assert.Single(builtins.Fades).ToString());
+            Assert.Equal(NsEaseFunction.Linear, Assert.Single(builtins.MovementEasings));
         }
         finally { Directory.Delete(root, recursive: true); }
     }
@@ -80,6 +84,8 @@ public sealed class LegacyArgumentCompatibilityTests
         public List<TimeSpan?> Timeouts { get; } = [];
         public List<EntityAlias> Aliases { get; } = [];
         public List<EntityQuery> Fades { get; } = [];
+        public List<NsEaseFunction> MovementEasings { get; } = [];
+        public override void Move(in EntityQuery query, TimeSpan duration, NsCoordinate dstX, NsCoordinate dstY, NsEaseFunction easeFunction, TimeSpan waitTimeout) => MovementEasings.Add(easeFunction);
         public override void Fade(in EntityQuery query, TimeSpan duration, NsRational dstOpacity, NsEaseFunction easeFunction, TimeSpan waitTimeout) => Fades.Add(query);
         public override void WaitAction(in EntityQuery query, TimeSpan? timeout) => Timeouts.Add(timeout);
         public override void SetAlias(in EntityQuery query, in EntityAlias alias) => Aliases.Add(alias);

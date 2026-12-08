@@ -23,7 +23,7 @@ internal sealed class SolidColorRect : RenderItem
         DesignSize size = GetSize(renderContext);
         var quad = QuadPrimitive.Create(
             size,
-            renderContext.GetTransformMatrix(VisualTransform, size, useScaling: true, aligned: false),
+            GetVisualMatrix(renderContext, size, useScaling: true, aligned: false),
             Vector2.Zero,
             Vector2.One,
             Color.ToVector4()

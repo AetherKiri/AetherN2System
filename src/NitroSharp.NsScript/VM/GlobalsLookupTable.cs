@@ -60,13 +60,24 @@ internal sealed class GlobalsLookupTable
             if (name.StartsWith("SYSTEM", StringComparison.Ordinal)) _sysFlags.Add(name, slot);
     }
 
-    internal GlobalsLookupTable WithGlobal(string name, bool flag)
+    internal GlobalsLookupTable WithGlobal(string name, bool flag) => WithGlobals([name], flag);
+
+    internal GlobalsLookupTable WithGlobals(IEnumerable<string> names, bool flag)
     {
-        var variables = new Dictionary<string, int>(Variables);
-        var flags = new Dictionary<string, int>(Flags);
-        Dictionary<string, int> target = flag ? flags : variables;
-        target.Add(name, target.Count);
-        return new GlobalsLookupTable(variables, flags);
+        var existing = flag ? Flags : Variables;
+        Dictionary<string, int>? expanded = null;
+        foreach (string name in names)
+        {
+            if (name.Length is 0 or > 4096) throw new InvalidDataException("Invalid saved global name.");
+            if (expanded?.ContainsKey(name) ?? existing.ContainsKey(name)) continue;
+            expanded ??= new Dictionary<string, int>(existing);
+            if (expanded.Count > short.MaxValue - 2) throw new InvalidDataException("Too many saved globals.");
+            expanded.Add(name, expanded.Count);
+        }
+        if (expanded is null) return this;
+        return flag
+            ? new GlobalsLookupTable(new Dictionary<string, int>(Variables), expanded)
+            : new GlobalsLookupTable(expanded, new Dictionary<string, int>(Flags));
     }
 
     private FrozenDictionary<string, int> CreateLookup(int[] nameOffsets)

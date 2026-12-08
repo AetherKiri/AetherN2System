@@ -27,7 +27,7 @@ namespace NitroSharp.Saving
         {
             Process, Blank, CallScope, Thread, Image, Sprite, SolidColor, DialogueBox,
             DialoguePage, TextBlock, FrameSequence, Audio, Video, Scrollbar, Choice,
-            MouseState, PlainEffect, AlphaMask
+            MouseState, PlainEffect, AlphaMask, TransparentSurface, MonochromeEffect, SepiaEffect, Stencil, ShadedAlphaMask, Camera
         }
 
         public static byte[] Capture(GameContext ctx, Process process)
@@ -39,7 +39,7 @@ namespace NitroSharp.Saving
                 : throw new InvalidOperationException($"Save references an entity outside the scene: {entity.GetAbsolutePath()}");
             using var output = new MemoryStream();
             using var writer = new BinaryWriter(output, Encoding.UTF8, leaveOpen: true);
-            writer.Write(-4);
+            writer.Write(-5);
             writer.Write(entities.Count);
             foreach (Entity entity in entities)
             {
@@ -65,6 +65,7 @@ namespace NitroSharp.Saving
                         writer.Write(sprite.RetireWhenIdle);
                         break;
                     case SolidColorRect solid: SaveIO.WriteSize(writer, solid.GetSize(ctx.RenderContext)); break;
+                    case SceneCamera camera: writer.Write(camera.InitialDepth); break;
                     case DialogueBox box:
                         SaveIO.WriteSize(writer, box.GetSize(ctx.RenderContext)); writer.Write(box.IsContainer); break;
                     case DialoguePage page:
@@ -78,9 +79,19 @@ namespace NitroSharp.Saving
                     case ChoiceEntity choice: choice.WriteChoiceSave(writer, Id); break;
                     case MouseStateEntity mouse: writer.Write(mouse.IsVisible); break;
                     case PlainEffect plain: plain.WritePlainSave(writer, ctx); break;
-                    case AlphaMask mask: writer.Write(mask.Texture.Path); writer.Write(mask.IsContainer); break;
+                    case AlphaMask mask:
+                        if (mask.StencilLevel is { } level) writer.Write(level);
+                        if (kind != Kind.AlphaMask) writer.Write(mask.BlurPasses);
+                        writer.Write(mask.Texture.Path);
+                        writer.Write(mask.IsContainer);
+                        break;
                 }
-                if (entity is RenderItem render) render.WriteRenderSave(writer);
+                if (entity is RenderItem render)
+                {
+                    render.WriteRenderSave(writer);
+                    writer.Write(render.Distortion is not null);
+                    render.Distortion?.Write(writer);
+                }
             }
             writer.Write(process.Aliases.SaveEntries.Count);
             foreach (var entry in process.Aliases.SaveEntries)
@@ -106,7 +117,8 @@ namespace NitroSharp.Saving
             using var input = new MemoryStream(data, writable: false);
             using var reader = new BinaryReader(input, Encoding.UTF8);
             int count = reader.ReadInt32();
-            bool hasRetirement = count == -4;
+            bool hasMediaEffects = count == -5;
+            bool hasRetirement = hasMediaEffects || count == -4;
             bool hasHideable = count == -3 || hasRetirement;
             bool extended = count == -2 || hasHideable;
             if (extended) count = SaveIO.ReadCount(reader, 100_000);
@@ -127,7 +139,7 @@ namespace NitroSharp.Saving
                     if (parent?.TryGetChild(name) is not null) throw new InvalidDataException("Duplicate saved sibling name.");
                     bool enabled = reader.ReadBoolean();
                     bool locked = reader.ReadBoolean();
-                    bool retire = hasRetirement && kind is (Kind.PlainEffect or Kind.SolidColor or Kind.TextBlock or Kind.Audio or Kind.Thread) && reader.ReadBoolean();
+                    bool retire = hasRetirement && kind is (Kind.PlainEffect or Kind.MonochromeEffect or Kind.SepiaEffect or Kind.SolidColor or Kind.TextBlock or Kind.Audio or Kind.Thread) && reader.ReadBoolean();
                     int priority = reader.ReadInt32();
                     Entity entity = kind switch
                     {
@@ -136,20 +148,22 @@ namespace NitroSharp.Saving
                         Kind.CallScope => CallScopeEntity.ReadCallSave(name, parent!, reader),
                         Kind.Thread => ReadThread(),
                         Kind.Image => new Image(name, parent, SpriteTexture.ReadSave(reader, ctx)),
-                        Kind.Sprite => ReadSprite(),
+                        Kind.Sprite or Kind.TransparentSurface => ReadSprite(),
+                        Kind.Camera => new SceneCamera(name, parent, reader.ReadInt32()),
                         Kind.SolidColor => new SolidColorRect(name, parent, priority, RgbaFloat.White, SaveIO.ReadSize(reader)),
                         Kind.DialogueBox => new DialogueBox(name, parent, priority, SaveIO.ReadSize(reader), reader.ReadBoolean()),
                         Kind.DialoguePage => ReadPage(),
                         Kind.TextBlock => TextBlock.ReadTextSave(name, parent!, priority, reader, ctx),
                         Kind.FrameSequence => FrameSequence.ReadSequenceSave(name, parent, priority, reader, ctx),
-                        Kind.Audio => AudioEntity.ReadAudioSave(name, parent, reader, ctx),
-                        Kind.Video => Video.ReadVideoSave(name, parent, priority, reader, ctx),
+                        Kind.Audio => AudioEntity.ReadAudioSave(name, parent, reader, ctx, hasMediaEffects),
+                        Kind.Video => Video.ReadVideoSave(name, parent, priority, reader, ctx, hasMediaEffects),
                         Kind.Scrollbar => Scrollbar.ReadScrollbarSave(name, parent, priority, reader, ctx, resolve),
                         Kind.Choice => ChoiceEntity.ReadChoiceSave(name, parent, reader, resolve),
                         Kind.MouseState when parent is ChoiceEntity choice => new MouseStateEntity(name, choice) { IsVisible = reader.ReadBoolean() },
-                        Kind.AlphaMask => new AlphaMask(name, parent, priority, ctx.Content.RequestTexture(reader.ReadString())
-                            ?? throw new FileNotFoundException("Saved alpha mask was not found."), reader.ReadBoolean()),
+                        Kind.AlphaMask or Kind.Stencil or Kind.ShadedAlphaMask => ReadAlphaMask(name, parent, priority, reader, ctx, kind),
                         Kind.PlainEffect => PlainEffect.ReadPlainSave(name, parent, priority, reader, ctx, !hasRetirement && locked),
+                        Kind.MonochromeEffect or Kind.SepiaEffect => PlainEffect.ReadPlainSave(name, parent, priority, reader, ctx, false,
+                            kind == Kind.SepiaEffect ? NsTone.Sepia : NsTone.Monochrome),
                         _ => throw new InvalidDataException($"Unknown saved entity type: {kind}.")
                     };
                     if (retire) entity.RetireWhenIdle = true;
@@ -157,6 +171,8 @@ namespace NitroSharp.Saving
                     if (entity is Process p) process = p;
                     ctx.World.AddEntity(entity, enableNextFrame: false);
                     if (entity is RenderItem visual) visual.ReadRenderSave(reader, ctx, hasHideable, hasRetirement);
+                    if (entity is RenderItem distorted && hasMediaEffects && reader.ReadBoolean())
+                        distorted.Distortion = SpriteDistortion.Read(reader);
                     if (entity is TextBlock text) text.RestoreMuramasaChoicePosition(ctx);
                     if (enabled) entity.Enable(); else entity.Disable();
                     if (locked) entity.Request(NsEntityAction.Lock);
@@ -176,7 +192,8 @@ namespace NitroSharp.Saving
                     }
                     Sprite ReadSprite()
                     {
-                        var sprite = new Sprite(name, parent, priority, SpriteTexture.ReadSave(reader, ctx));
+                        var sprite = new Sprite(name, parent, priority, SpriteTexture.ReadSave(reader, ctx))
+                            { TransparentSurface = kind == Kind.TransparentSurface };
                         try
                         {
                             sprite.SetBlur(reader.ReadUInt32());
@@ -230,14 +247,31 @@ namespace NitroSharp.Saving
             }
         }
 
+        private static AlphaMask ReadAlphaMask(EntityName name, Entity? parent, int priority, BinaryReader reader,
+            GameContext ctx, Kind kind)
+        {
+            int? level = kind == Kind.Stencil ? reader.ReadInt32() : null;
+            uint passes = kind == Kind.AlphaMask ? 0 : reader.ReadUInt32();
+            if (passes > 32) throw new InvalidDataException("Invalid saved mask blur strength.");
+            string path = reader.ReadString();
+            var texture = ctx.Content.RequestTexture(path, stencil: level)
+                ?? throw new FileNotFoundException("Saved alpha mask was not found.", path);
+            return new AlphaMask(name, parent, priority, texture, reader.ReadBoolean(), level) { BlurPasses = passes };
+        }
+
         private static Kind GetKind(Entity entity) => entity switch
         {
-            Process => Kind.Process, BlankEntity => Kind.Blank, CallScopeEntity => Kind.CallScope,
+            Process => Kind.Process, BlankEntity => Kind.Blank, CallScopeEntity => Kind.CallScope, SceneCamera => Kind.Camera,
             Thread => Kind.Thread, Image => Kind.Image, Scrollbar => Kind.Scrollbar,
+            Sprite { TransparentSurface: true } => Kind.TransparentSurface,
             Sprite when entity.GetType() == typeof(Sprite) => Kind.Sprite, SolidColorRect => Kind.SolidColor, DialogueBox => Kind.DialogueBox,
             DialoguePage => Kind.DialoguePage, TextBlock => Kind.TextBlock, FrameSequence => Kind.FrameSequence,
             AudioEntity => Kind.Audio, Video => Kind.Video, ChoiceEntity => Kind.Choice,
-            MouseStateEntity => Kind.MouseState, PlainEffect => Kind.PlainEffect, AlphaMask => Kind.AlphaMask,
+            MouseStateEntity => Kind.MouseState,
+            PlainEffect { Tone: NsTone.Monochrome } => Kind.MonochromeEffect,
+            PlainEffect { Tone: NsTone.Sepia } => Kind.SepiaEffect,
+            PlainEffect => Kind.PlainEffect, AlphaMask { StencilLevel: not null } => Kind.Stencil,
+            AlphaMask { BlurPasses: > 0 } => Kind.ShadedAlphaMask, AlphaMask => Kind.AlphaMask,
             LegacySceneTransition => throw new NotSupportedException("Saving during a scene transition is not supported; wait until the transition completes."),
             _ => throw new NotSupportedException($"Cannot save entity type {entity.GetType().Name}.")
         };
@@ -463,7 +497,7 @@ namespace NitroSharp.Graphics
         {
             int drawId = r.ReadInt32();
             if (drawId < 0 || drawId == int.MaxValue) throw new InvalidDataException("Invalid saved draw order.");
-            _key = new RenderItemKey(Priority, drawId); s_lastId = Math.Max(s_lastId, drawId + 1);
+            _key = _key with { Id = drawId }; s_lastId = Math.Max(s_lastId, drawId + 1);
             Transform.Position = SaveIO.ReadVector3(r); Transform.Scale = SaveIO.ReadVector3(r);
             Transform.Rotation = SaveIO.ReadVector3(r); Transform.Pivot = r.ReadBoolean() ? SaveIO.ReadVector2(r) : null;
             Color = SaveIO.ReadColor(r); IsHidden = r.ReadBoolean(); HidesWithText = hasHideable && r.ReadBoolean();
@@ -492,8 +526,9 @@ namespace NitroSharp.Graphics
             AssetRef<Texture>? mask = null;
             if (r.ReadBoolean())
             {
-                string path = r.ReadString(); mask = ctx.Content.RequestTexture(path)
-                    ?? throw new FileNotFoundException("Saved transition mask is missing.", path);
+                string path = r.ReadString();
+                mask = ctx.Content.RequestTransitionMask(path);
+                if (mask is null) ctx.RootLog.Warn($"Saved transition mask '{path}' is unavailable. Using a uniform fade.");
             }
             try
             {
@@ -580,10 +615,13 @@ namespace NitroSharp.Graphics
             SaveIO.WriteRectangle(w, _sourceRectangle); w.Write(_snapshot.HasValue);
             if (_snapshot is { } snapshot) snapshot.WriteSave(w, ctx);
         }
-        internal static PlainEffect ReadPlainSave(EntityName name, Entity? parent, int priority, BinaryReader r, GameContext ctx, bool inspectSnapshot)
+        internal static PlainEffect ReadPlainSave(EntityName name, Entity? parent, int priority, BinaryReader r, GameContext ctx,
+            bool inspectSnapshot, NsTone tone = NsTone.None)
         {
             var size = new DesignSizeU(r.ReadUInt32(), r.ReadUInt32());
-            var effect = new PlainEffect(name, parent, priority, size, rect => ctx.RenderContext.CapturePresentedFrame(rect));
+            RenderContext render = ctx.RenderContext;
+            var effect = new PlainEffect(name, parent, priority, size, rect => render.CapturePresentedFrame(rect),
+                texture => GraphicsUtils.DisposeAfterIdle(render.GraphicsDevice, texture), tone);
             effect.IsPassive = r.ReadBoolean(); effect._blurPasses = r.ReadUInt32();
             effect._sourceRectangle = SaveIO.ReadRectangle(r);
             if (r.ReadBoolean())
@@ -859,16 +897,18 @@ namespace NitroSharp.Media
             if (_loopRegion is { } loop) { w.Write(loop.Start.Ticks); w.Write(loop.End.Ticks); }
             w.Write(_playbackStarted); w.Write(_hasPlayed); w.Write(_stream?.SavePaused ?? false);
             TimeSpan elapsed = Elapsed;
-            if (_looping)
+            if (_looping && elapsed > TimeSpan.Zero)
             {
                 TimeSpan start = _loopRegion?.Start ?? TimeSpan.Zero, end = _loopRegion?.End ?? Duration;
                 if (end > start && elapsed >= end) elapsed = start + TimeSpan.FromTicks((elapsed - start).Ticks % (end - start).Ticks);
             }
-            elapsed = elapsed < TimeSpan.Zero ? TimeSpan.Zero : elapsed > Duration ? Duration : elapsed;
+            if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
+            else if (elapsed > TimeSpan.Zero && elapsed > Duration) elapsed = Duration;
             w.Write(elapsed.Ticks); w.Write(_volume); w.Write(_fadeStart); w.Write(_fadeTarget);
             w.Write(_fadeDuration); w.Write(_fadeElapsed);
+            _pan.Write(w); _frequency.Write(w);
         }
-        internal static AudioEntity ReadAudioSave(EntityName name, Entity? parent, BinaryReader r, GameContext ctx)
+        internal static AudioEntity ReadAudioSave(EntityName name, Entity? parent, BinaryReader r, GameContext ctx, bool hasMediaEffects)
         {
             string path = r.ReadString(); var kind = (NsAudioKind)r.ReadInt32();
             var audio = new AudioEntity(name, parent,
@@ -883,10 +923,16 @@ namespace NitroSharp.Media
                 TimeSpan position = TimeSpan.FromTicks(r.ReadInt64());
                 audio._volume = r.ReadSingle(); audio._fadeStart = r.ReadSingle(); audio._fadeTarget = r.ReadSingle();
                 audio._fadeDuration = r.ReadSingle(); audio._fadeElapsed = r.ReadSingle(); audio.ApplyVolume();
+                if (hasMediaEffects)
+                {
+                    audio._pan = AudioRamp.Read(r);
+                    audio._frequency = AudioRamp.Read(r);
+                }
                 if (started)
                 {
-                    audio._stream!.RestorePosition(position); audio.Play();
-                    if (paused) audio._stream.Pause();
+                    var stream = audio.GetPlaybackStream();
+                    stream.RestorePosition(position); audio.Play();
+                    if (paused) stream.Pause();
                 }
                 return audio;
             }
@@ -917,19 +963,22 @@ namespace NitroSharp.Graphics
         internal void WriteVideoSave(BinaryWriter w)
         {
             w.Write(SourcePath ?? throw new NotSupportedException("Cannot save video without a source asset path."));
-            w.Write(SaveLoop); w.Write(_alpha); w.Write(_stopped); w.Write(_media.SavePaused || _restorePauseAfterFrame);
+            w.Write(SaveLoop); w.Write(_alpha); w.Write(Fullscreen); if (Fullscreen) w.Write(AllowFullscreenSkip);
+            w.Write(_stopped); w.Write(_media.SavePaused || _restorePauseAfterFrame);
             TimeSpan elapsed = Elapsed;
             if (SaveLoop && Duration > TimeSpan.Zero && elapsed >= Duration)
                 elapsed = TimeSpan.FromTicks(elapsed.Ticks % Duration.Ticks);
             elapsed = elapsed < TimeSpan.Zero ? TimeSpan.Zero : elapsed > Duration ? Duration : elapsed;
             w.Write(elapsed.Ticks);
         }
-        internal static Video ReadVideoSave(EntityName name, Entity? parent, int priority, BinaryReader r, GameContext ctx)
+        internal static Video ReadVideoSave(EntityName name, Entity? parent, int priority, BinaryReader r, GameContext ctx, bool hasMediaEffects)
         {
             string path = r.ReadString(); bool loop = r.ReadBoolean(), alpha = r.ReadBoolean();
+            bool fullscreen = hasMediaEffects && r.ReadBoolean();
+            bool allowSkip = fullscreen && r.ReadBoolean();
             Stream stream = ctx.Content.TryOpenStream(path) ?? throw new FileNotFoundException("Saved movie is missing.", path);
             var video = new Video(name, parent, priority, stream, ctx.RenderContext.GraphicsDevice,
-                ctx.AudioContext, loop, alpha) { SourcePath = path };
+                ctx.AudioContext, loop, alpha) { SourcePath = path, Fullscreen = fullscreen, AllowFullscreenSkip = allowSkip };
             try
             {
                 video._stopped = r.ReadBoolean(); bool paused = r.ReadBoolean();

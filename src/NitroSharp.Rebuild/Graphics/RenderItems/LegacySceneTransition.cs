@@ -64,7 +64,7 @@ internal sealed class LegacySceneTransition : RenderItem
         SpriteTexture snapshot = _snapshot.Value;
         (Vector2 topLeft, Vector2 bottomRight) = snapshot.GetTexCoords(render);
         var size = GetSize(render);
-        var quad = QuadPrimitive.Create(size, render.GetTransformMatrix(VisualTransform, size, true, false),
+        var quad = QuadPrimitive.Create(size, GetVisualMatrix(render, size, true, false),
             topLeft, bottomRight, Color.ToVector4());
         render.MainBatch.PushTransitionQuad(quad, snapshot.Resolve(render),
             _mask is { } mask ? render.Content.Get(mask) : render.WhiteTexture,
@@ -98,7 +98,7 @@ internal sealed class LegacySceneTransition : RenderItem
         SpriteTexture snapshot = _feedback[_feedbackIndex]!.Value;
         (Vector2 topLeft, Vector2 bottomRight) = snapshot.GetTexCoords(render);
         var size = GetSize(render);
-        var quad = QuadPrimitive.Create(size, render.GetTransformMatrix(VisualTransform, size, true, false),
+        var quad = QuadPrimitive.Create(size, GetVisualMatrix(render, size, true, false),
             topLeft, bottomRight, Color.ToVector4());
         render.MainBatch.PushQuad(quad, snapshot.Resolve(render), render.WhiteTexture,
             BlendMode.Alpha, FilterMode.Point, null);

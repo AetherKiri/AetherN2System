@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using System.Threading.Tasks;
 using NitroSharp.Media;
 using NitroSharp.NsScript;
 using NitroSharp.NsScript.VM;
@@ -11,6 +12,44 @@ namespace NitroSharp.Tests;
 
 public sealed class SystemAudioSettingsTests
 {
+    [Fact]
+    public async Task RegisteredIdleMusicCanBeConfiguredAndSavedWithoutOpeningTheArchive()
+    {
+        using var bytes = new MemoryStream();
+        using var writer = new BinaryWriter(bytes);
+        await using var context = new AudioContext(new NitroSharp.Media.NullAudio.NullAudioDevice(AudioParameters.Default));
+        using var audio = new AudioEntity("music", null,
+            () => throw new InvalidOperationException("The decoder opened before playback."),
+            context, NsAudioKind.BackgroundMusic) { SourcePath = "bgm/track.ogg" };
+        audio.SetVolume(.5f, TimeSpan.Zero);
+        audio.SetLooping(true);
+        audio.WriteAudioSave(writer);
+        Assert.False(audio.IsPlaying);
+        Assert.Equal(TimeSpan.Zero, audio.Elapsed);
+        Assert.True(bytes.Length > 0);
+    }
+
+    [Fact]
+    public void ReplacingAnAudioRampUsesItsCurrentValueAndRestoresItsRemainingTime()
+    {
+        var pan = new AudioRamp(-1);
+        pan.Start(1, TimeSpan.FromMilliseconds(1000), NsEaseFunction.Linear);
+        pan.Advance(250);
+        Assert.Equal(-.5f, pan.Value);
+        pan.Start(.5f, TimeSpan.FromMilliseconds(200), NsEaseFunction.Linear);
+        pan.Advance(50);
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        pan.Write(writer);
+        stream.Position = 0;
+        using var reader = new BinaryReader(stream);
+        var restored = AudioRamp.Read(reader);
+        Assert.Equal(-.25f, restored.Value);
+        Assert.True(restored.Advance(150));
+        Assert.Equal(.5f, restored.Value);
+        Assert.False(restored.Advance(1));
+    }
+
     [Fact]
     public void MissingSettingsDefaultToFullVolumeAndExplicitZeroRemainsMuted()
     {

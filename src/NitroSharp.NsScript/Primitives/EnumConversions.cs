@@ -17,6 +17,7 @@ internal static class EnumConversions
             BuiltInConstant.Start => NsEntityAction.Start,
             BuiltInConstant.Stop => NsEntityAction.Stop,
             BuiltInConstant.Smoothing => NsEntityAction.EnableFiltering,
+            BuiltInConstant.NormalRender => NsEntityAction.SetNormalBlend,
             BuiltInConstant.AddRender => NsEntityAction.SetAdditiveBlend,
             BuiltInConstant.SubRender => NsEntityAction.SetReverseSubtractiveBlend,
             BuiltInConstant.MulRender => NsEntityAction.SetMultiplicativeBlend,

@@ -39,6 +39,9 @@ public sealed class ScenePersistenceTests
         visual.Transform.Scale = new Vector3(2, 3, 1);
         visual.Transform.Rotation = new Vector3(0, 0, 30);
         visual.Transform.Pivot = new Vector2(5, 8);
+        visual.Distortion = new SpriteDistortion(DistortionKind.Ripple, 0, 1000,
+            TimeSpan.FromSeconds(1), NsEaseFunction.Linear);
+        visual.Distortion.Update(275, false);
         visual.BlendMode = BlendMode.Additive;
         visual.FilterMode = FilterMode.Point;
         var knob = ctx.World.AddEntity(new Scrollbar(EntityName.Parse("scroll"), scope, 9,
@@ -72,6 +75,8 @@ public sealed class ScenePersistenceTests
         Assert.Equal(new Vector3(2, 3, 1), restoredVisual.Transform.Scale);
         Assert.Equal(new Vector2(5, 8), restoredVisual.Transform.Pivot);
         Assert.True(restoredVisual.IsHidden); Assert.True(restoredVisual.IsLocked);
+        Assert.NotNull(restoredVisual.Distortion);
+        Assert.Equal(275, restoredVisual.Distortion.Strength);
         Assert.Equal(BlendMode.Additive, restoredVisual.BlendMode);
         var restoredKnob = (Scrollbar)restoredScope.TryGetChild(EntityName.Parse("scroll"))!;
         var restoredPlate = Assert.IsType<Sprite>(restoredScope.TryGetChild(EntityName.Parse("plate")));
@@ -82,6 +87,10 @@ public sealed class ScenePersistenceTests
         ctx.World.BeginFrame();
         Assert.False(restoredSecond.IsEnabled);
         Assert.Equal(saved, ScenePersistence.Capture(ctx, restored));
+        restoredVisual.Distortion.Update(725, false);
+        Assert.Equal(1000, restoredVisual.Distortion.Strength);
+        Assert.False(restoredVisual.Distortion.Animating);
+
         ctx.World.DisposeAll();
     }
 

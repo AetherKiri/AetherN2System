@@ -37,6 +37,8 @@ public abstract class NsxModuleLocator
         string name, GlobalsLookupTable globals, IReadOnlyDictionary<string, NsxModule> loadedModules,
         string[]? callerScopes = null) => null;
 
+    internal virtual MediaSaveLayout? GetMediaSaveLayout(NsxModule current, GlobalsLookupTable globals) => null;
+
     /// <param name="name">Name without extension.</param>
     public abstract Stream OpenModule(string name);
 
@@ -66,13 +68,19 @@ public sealed class FileSystemNsxModuleLocator(string bytecodeDirectory, string 
         string name, GlobalsLookupTable globals, IReadOnlyDictionary<string, NsxModule> loadedModules,
         string[]? callerScopes = null)
     {
-        if (File.Exists(Path.Combine(bytecodeDirectory, name) + ".nsx"))
+        return CompileModules(name, globals, loadedModules, callerScopes, null);
+    }
+
+    private CompiledModuleSet? CompileModules(string name, GlobalsLookupTable globals,
+        IReadOnlyDictionary<string, NsxModule>? loadedModules, string[]? callerScopes, Compilation? forSave)
+    {
+        if (forSave is null && File.Exists(Path.Combine(bytecodeDirectory, name) + ".nsx"))
         {
             if (callerScopes is null || !hasSource(name)) return null;
             foreach (string scope in callerScopes)
                 if (!hasSource(scope)) return null;
         }
-        var compilation = new Compilation(_sourceResolver, sourceEncoding, decodingOptions);
+        var compilation = forSave ?? new Compilation(_sourceResolver, sourceEncoding, decodingOptions);
         SourceModuleSymbol? fallback = null;
         if (callerScopes is not null)
         {
@@ -95,10 +103,46 @@ public sealed class FileSystemNsxModuleLocator(string bytecodeDirectory, string 
         Stream createOutput(NsxModuleBuilder builder)
         {
             string module = NormalizeModuleName(builder.SourceFile.Name);
-            if (callerScopes is null && (loadedModules.ContainsKey(module) || File.Exists(Path.Combine(bytecodeDirectory, module) + ".nsx"))) return Stream.Null;
+            if (forSave is not null && module != name) return Stream.Null;
+            if (forSave is null && callerScopes is null && (loadedModules!.ContainsKey(module) || File.Exists(Path.Combine(bytecodeDirectory, module) + ".nsx"))) return Stream.Null;
             var bytes = new MemoryStream();
             modules.Add(module, bytes);
             return bytes;
+        }
+    }
+
+    internal override MediaSaveLayout? GetMediaSaveLayout(NsxModule current, GlobalsLookupTable globals)
+    {
+        string source = LoadSourceText(current.Name).Source;
+        if (!source.Contains("DrawEffect", StringComparison.Ordinal) && !source.Contains("MoviePlay", StringComparison.Ordinal))
+            return null;
+        List<BytecodeSpan> before = [], after = [];
+        NsxModule previous = Build(true, before), compiled = Build(false, after);
+        if (before.Count == 0 || before.Count != after.Count || compiled.SaveLayoutHash is null
+            || !compiled.SaveLayoutHash.AsSpan().SequenceEqual(current.SaveLayoutHash)) return null;
+        int delta = 0;
+        for (int i = 0; i < before.Count; i++)
+        {
+            if (before[i].Start + delta != after[i].Start) return null;
+            delta += after[i].Length - before[i].Length;
+        }
+        return previous.Code.Length + delta == current.Code.Length ? new(previous, before, after) : null;
+
+        NsxModule Build(bool legacy, List<BytecodeSpan> spans)
+        {
+            var compiler = new Compilation(_sourceResolver, sourceEncoding, decodingOptions)
+            {
+                LegacyMediaCalls = legacy,
+                RecordMediaCall = (module, start, end) =>
+                {
+                    if (!NormalizeModuleName(module).Equals(current.Name, StringComparison.OrdinalIgnoreCase)) return;
+                    // A previously unknown outer call also suppressed its nested arguments.
+                    while (spans.Count > 0 && spans[^1].Start >= start) spans.RemoveAt(spans.Count - 1);
+                    spans.Add(new BytecodeSpan(start, end - start));
+                }
+            };
+            var set = CompileModules(current.Name, globals, null, current.SourceScopes, compiler)!;
+            return NsxModule.LoadModule(new MemoryStream(set.Modules[current.Name]), current.Name);
         }
     }
 
@@ -113,5 +157,20 @@ public sealed class FileSystemNsxModuleLocator(string bytecodeDirectory, string 
         string path = Path.Combine(sourceDirectory, moduleName) + ".nss";
         using FileStream stream = File.OpenRead(path);
         return SourceText.From(stream, new ResolvedPath(path), sourceEncoding, decodingOptions);
+    }
+}
+
+internal sealed record MediaSaveLayout(NsxModule Previous, List<BytecodeSpan> Before, List<BytecodeSpan> After)
+{
+    public int Map(int position)
+    {
+        int delta = 0;
+        for (int i = 0; i < Before.Count; i++)
+        {
+            if (position <= Before[i].Start) break;
+            if (position < Before[i].End) throw new InvalidDataException("Saved position is inside a replaced media call.");
+            delta = After[i].End - Before[i].End;
+        }
+        return checked(position + delta);
     }
 }

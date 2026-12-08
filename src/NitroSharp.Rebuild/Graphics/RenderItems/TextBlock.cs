@@ -58,7 +58,7 @@ internal sealed partial class TextBlock : RenderItem
     {
         RenderContext render = ctx.RenderContext;
         render.Text.Render(render, render.MainBatch, _layout,
-            render.GetTransformMatrix(VisualTransform, GetSize(render), useScaling: true, aligned: false),
+            GetVisualMatrix(render, GetSize(render), useScaling: true, aligned: false),
             new Vector2(_margin.X, _margin.Y),
             new ScreenRectU(PointU<ScreenPixel>.Zero, render.RenderResolution), Color.A,
             verticalGlyphs: _verticalGlyphs);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using NitroSharp.Graphics;
 using NitroSharp.Graphics.Core;
+using NitroSharp.NsScript;
 using NitroSharp.Text;
 
 namespace NitroSharp;
@@ -47,9 +48,12 @@ internal sealed partial class Process : Entity
     public void RenderAll(GameContext ctx)
     {
         CollectRenderItems(ctx, int.MaxValue);
-        foreach (RenderItem renderItem in _renderList)
+        var items = CollectionsMarshal.AsSpan(_renderList);
+        for (int i = 0; i < items.Length; i++)
         {
-            renderItem.Render(ctx);
+            if (items[i] is PlainEffect { Tone: not NsTone.None } effect)
+                effect.PrepareColorFrame(ctx, items[..i]);
+            items[i].Render(ctx);
         }
     }
 
@@ -57,7 +61,7 @@ internal sealed partial class Process : Entity
     {
         CollectRenderItems(ctx, effect.Priority);
         _renderList.Remove(surface);
-        return ctx.RenderContext.CaptureScene(ctx, CollectionsMarshal.AsSpan(_renderList), rectangle);
+        return ctx.RenderContext.CaptureScene(ctx, CollectionsMarshal.AsSpan(_renderList), rectangle, surface.TransparentSurface);
     }
 
     internal void CaptureWithoutText(GameContext ctx, RenderTarget target)
@@ -108,6 +112,7 @@ internal sealed partial class Process : Entity
             }
 
             node.Update(ctx);
+            if (World.InFullscreenMovie) break;
         }
     }
 }

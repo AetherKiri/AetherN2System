@@ -173,6 +173,22 @@ internal sealed class BuiltInFunctionDispatcher
             case BuiltInFunction.SetNextFocus:
                 SetNextFocus(ref args);
                 break;
+            case BuiltInFunction.SetShortcut:
+                _impl.SetShortcut(args.TakeString(), args.TakeOpt(ConstantValue.Null).AsString());
+                break;
+            case BuiltInFunction.CreateStencil:
+                _impl.CreateStencil(args.TakeEntityPath(), args.TakeInt(), args.TakeCoordinate(), args.TakeCoordinate(),
+                    args.TakeInt(), args.TakeString(), args.TakeBool());
+                break;
+            case BuiltInFunction.CreateCamera:
+                _impl.CreateCamera(args.TakeEntityPath(), args.TakeCoordinate(), args.TakeCoordinate(), args.TakeInt());
+                break;
+            case BuiltInFunction.MoveCamera:
+                EntityQuery camera = args.TakeEntityQuery();
+                TimeSpan cameraDuration = args.TakeTimeSpan();
+                _impl.MoveCamera(camera, cameraDuration, args.TakeNumeric(), args.TakeNumeric(), args.TakeNumeric(),
+                    args.TakeEaseFunction(), args.TakeAnimWaitTimeout(cameraDuration));
+                break;
             case BuiltInFunction.LoadColor:
                 LoadColor(ref args);
                 break;
@@ -232,6 +248,12 @@ internal sealed class BuiltInFunctionDispatcher
             case BuiltInFunction.WaitMove:
                 WaitMove(ref args);
                 break;
+            case BuiltInFunction.WaitFade:
+                _impl.WaitFade(args.TakeEntityQuery(), args.TakeCompletionTimeout());
+                break;
+            case BuiltInFunction.WaitZoom:
+                _impl.WaitZoom(args.TakeEntityQuery(), args.TakeCompletionTimeout());
+                break;
             case BuiltInFunction.CreateText:
                 CreateText(ref args);
                 break;
@@ -253,6 +275,19 @@ internal sealed class BuiltInFunctionDispatcher
                 break;
             case BuiltInFunction.CreateMovie:
                 CreateMovie(ref args);
+                break;
+            case BuiltInFunction.DrawEffect:
+                _impl.DrawEffect(args.TakeEntityQuery(), args.TakeTimeSpan(), args.TakeString(),
+                    args.TakeInt(), args.TakeInt(), args.TakeEaseFunction());
+                break;
+            case BuiltInFunction.MoviePlay:
+                _impl.MoviePlay(args.TakeString(), args.TakeBool());
+                break;
+            case BuiltInFunction.SetPan:
+                _impl.SetPan(args.TakeEntityQuery(), args.TakeTimeSpan(), args.TakeRational(), args.TakeEaseFunction());
+                break;
+            case BuiltInFunction.SetFrequency:
+                _impl.SetFrequency(args.TakeEntityQuery(), args.TakeTimeSpan(), args.TakeRational(), args.TakeEaseFunction());
                 break;
             case BuiltInFunction.SetVolume:
                 SetVolume(ref args);
@@ -445,8 +480,11 @@ internal sealed class BuiltInFunctionDispatcher
     private void WaitPlay(ref ArgConsumer args)
     {
         EntityQuery query = args.TakeEntityQuery();
-        ConstantValue skip = args.TakeOpt(ConstantValue.False);
-        _impl.WaitPlay(query, skip.AsBool() ?? false);
+        ConstantValue argument = args.TakeOpt(ConstantValue.Null);
+        if (argument.Type == BuiltInType.Numeric && argument.AsNumber() is { } ms && ms >= 0)
+            _impl.WaitPlay(query, TimeSpan.FromMilliseconds(ms));
+        else
+            _impl.WaitPlay(query, argument.Type == BuiltInType.Boolean && argument.AsBool() == true);
     }
 
     private void Load(ref ArgConsumer args)
@@ -691,34 +729,24 @@ internal sealed class BuiltInFunctionDispatcher
     private void SetShade(ref ArgConsumer args)
     {
         EntityQuery query = args.TakeEntityQuery();
-        ConstantValue value = args.Take();
-        // The original engine restores the unshaded image for explicit NULL.
-        if (value.IsNull)
+        // The native command hashes the letters, then retains the current shade
+        // if the strength is unrecognized (including the shipped NORMAL).
+        string strength = args.TakeString();
+        int key = 0;
+        foreach (char letter in strength) key += char.ToUpperInvariant(letter);
+        int passes = key switch
         {
-            _impl.BoxBlur(query, 0);
-            return;
-        }
-        // NOMORE is the strongest native blur setting, despite its name.
-        if (value.AsString()?.Equals("NOMORE", StringComparison.OrdinalIgnoreCase) == true)
-        {
-            _impl.BoxBlur(query, 32);
-            return;
-        }
-        BuiltInConstant shade = value.AsBuiltInConstant()
-            ?? throw new NotSupportedException($"Unsupported shade strength {value.ConvertToString()}.");
-        // NORMAL is accepted by the scripts but the native operation leaves the current shade unchanged.
-        if (shade == BuiltInConstant.Normal) return;
-        _impl.BoxBlur(
-            query,
-            nbPasses: shade switch
-            {
-                BuiltInConstant.Heavy => 16u,
-                BuiltInConstant.Medium => 4u,
-                BuiltInConstant.SemiHeavy => 8u,
-                BuiltInConstant.Light => 2u,
-                var unsupported => throw new NotSupportedException($"Unsupported shade strength {unsupported}.")
-            }
-        );
+            315 or 592 => 0,
+            764 => 1, // EXTRALIGHT
+            376 => 2, // LIGHT
+            449 => 4, // MEDIUM
+            683 => 8, // SEMIHEAVY
+            381 => 16, // HEAVY
+            769 => 24, // EXTRAHEAVY
+            464 => 32, // NOMORE
+            _ => -1
+        };
+        if (passes >= 0) _impl.BoxBlur(query, (uint)passes);
     }
 
     private void CreateText(ref ArgConsumer args)
@@ -884,8 +912,17 @@ internal sealed class BuiltInFunctionDispatcher
         TimeSpan waitTimeout = TimeSpan.Zero;
         if (args.Count == 6)
         {
-            easeFunction = args.TakeEaseFunction();
-            waitTimeout = args.TakeAnimWaitTimeout(duration);
+            // Some scripts put null (no wait) before the easing constant.
+            if (args.AsSpan(4)[1].Type == BuiltInType.BuiltInConstant && args.AsSpan(4)[0].IsNull)
+            {
+                waitTimeout = args.TakeAnimWaitTimeout(duration);
+                easeFunction = args.TakeEaseFunction();
+            }
+            else
+            {
+                easeFunction = args.TakeEaseFunction();
+                waitTimeout = args.TakeAnimWaitTimeout(duration);
+            }
         }
         _impl.Move(
             query,
@@ -1295,7 +1332,7 @@ internal sealed class BuiltInFunctionDispatcher
 
         public EntityPath TakeEntityPath() => EntityPath.Parse(TakeString());
         public EntityAlias TakeEntityAlias() => EntityAlias.Parse(TakeString());
-        public EntityQuery TakeEntityQuery() => EntityQuery.Parse(TakeString());
+        public EntityQuery TakeEntityQuery() => EntityQuery.TryParse(TakeString()) ?? default;
 
         public string TakeString()
         {
@@ -1354,10 +1391,22 @@ internal sealed class BuiltInFunctionDispatcher
             return Time(num);
         }
 
+        public TimeSpan? TakeCompletionTimeout()
+        {
+            ConstantValue value = TakeOpt(ConstantValue.Null);
+            if (value.IsNull || (value.Type == BuiltInType.Boolean && value.AsBool() == true)) return null;
+            string? text = value.AsString();
+            if (string.Equals(text, "true", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(text, "null", StringComparison.OrdinalIgnoreCase)) return null;
+            int milliseconds = text is null ? (int)(value.AsNumber() ?? 0)
+                : int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) ? parsed : 0;
+            return milliseconds == -1 ? null : TimeSpan.FromMilliseconds(unchecked((uint)milliseconds));
+        }
+
         public bool TakeBool()
         {
             ConstantValue arg = TakeOpt(ConstantValue.False);
-            return arg.AsBool()!.Value;
+            return arg.IsNull ? false : arg.AsBool() ?? UnexpectedType<bool>(arg.Type);
         }
 
         public NsColor TakeColor()
@@ -1420,6 +1469,7 @@ internal sealed class BuiltInFunctionDispatcher
                 BuiltInType.BuiltInConstant
                     => EnumConversions.ToEaseFunction(val.AsBuiltInConstant()!.Value),
                 BuiltInType.Null => NsEaseFunction.Linear,
+                BuiltInType.String when val.AsString() is "nul" or "nulll" => NsEaseFunction.Linear,
                 // Native easing selects its linear default for an unset numeric variable (zero).
                 BuiltInType.Numeric when val.AsNumber() == 0 => NsEaseFunction.Linear,
                 _ => UnexpectedType<NsEaseFunction>(val.Type)
@@ -1459,6 +1509,11 @@ internal sealed class BuiltInFunctionDispatcher
 
         public NsRational TakeRational(float denominator = 1000.0f)
         {
+            if (_pos < _args.Length && _args[_pos].AsDeltaNumber() is { } delta)
+            {
+                _pos++;
+                return new NsRational(delta, denominator, isDelta: true);
+            }
             return new(TakeInt(), denominator);
         }
 
@@ -1481,6 +1536,7 @@ internal sealed class BuiltInFunctionDispatcher
                 (BuiltInType.Numeric or BuiltInType.Boolean, { } timeout) =>
                     (int)timeout == 1 ? animDuration : TimeSpan.FromMilliseconds(timeout),
                 (BuiltInType.Null, _) => TimeSpan.FromSeconds(0),
+                (BuiltInType.String, _) when val.AsString() == "faslse" => TimeSpan.Zero,
                 _ => UnexpectedType<TimeSpan>(val.Type)
             };
         }

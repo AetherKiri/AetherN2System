@@ -544,6 +544,29 @@ namespace NitroSharp.NsScript.Syntax
             {
                 AdvanceChar();
             }
+            // A missing closing quote before a comma in a quoted choice list.
+            // Leave the following quoted argument intact. The comma occupies
+            // the missing delimiter's position in this recovered token.
+            if (c == '"' && Position > start + 1 && PeekChar(-1) == ',' && char.IsLetter(PeekChar(1)))
+            {
+                int next = Text.IndexOf('"', Position + 1);
+                if (next > Position && next < SourceText.GetLineFromPosition(Position).End
+                    && next + 1 < Text.Length && Text[next + 1] is ',' or ')')
+                {
+                    token.Flags |= SyntaxTokenFlags.IsQuoted;
+                    token.Kind = SyntaxTokenKind.StringLiteralOrQuotedIdentifier;
+                    valueSpan = TextSpan.FromBounds(start + 1, Position - 1);
+                    return;
+                }
+            }
+            // Backlog strings can contain authored newlines. Keep the old
+            // line-end recovery when the source has no closing quote.
+            if (SyntaxFacts.IsNewLine(c))
+            {
+                int closing = Text.IndexOf('"', Position);
+                if (closing >= 0 && (closing + 1 == Text.Length || !char.IsLetterOrDigit(Text[closing + 1])))
+                    SetPosition(closing);
+            }
 
             int valueEnd = Position;
             if (!TryEatChar('"'))
@@ -565,6 +588,9 @@ namespace NitroSharp.NsScript.Syntax
             char c;
             while (SyntaxFacts.IsDecDigit(c = PeekChar()) || c == '.')
             {
+                // A dot is also an argument separator, as in SetThing(0.true).
+                if (c == '.' && (Match(".true", ignoreCase: true) || Match(".false", ignoreCase: true)
+                    || Match(".null", ignoreCase: true))) break;
                 AdvanceChar();
                 if (c == '.')
                 {

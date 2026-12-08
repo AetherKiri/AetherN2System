@@ -45,6 +45,8 @@ internal sealed partial class Video : RenderItem
         }
     }
 
+    internal bool Fullscreen { get; init; }
+    internal bool AllowFullscreenSkip { get; init; }
     internal bool IsPlaying => !_disposed && !_stopped && !IsPendingDestruction && _media.IsPlaying;
     internal TimeSpan Elapsed => _media.Elapsed;
     internal TimeSpan Duration => _media.Duration;
@@ -90,7 +92,11 @@ internal sealed partial class Video : RenderItem
             _uploadPending = false;
             _device.ResetFence(_uploadFence);
         }
-        if (_stopped || !_media.GetNextFrame(out YCbCrFrame frame)) return;
+        if (_stopped || !_media.GetNextFrame(out YCbCrFrame frame))
+        {
+            if (Fullscreen && !IsPlaying) World.DestroyEntity(this);
+            return;
+        }
         _upload.Begin();
         frame.CopyToDeviceMemory(_upload);
         _upload.End();
@@ -111,8 +117,18 @@ internal sealed partial class Video : RenderItem
         if (_disposed || !_hasFrame || _stopped) return;
         RenderContext render = ctx.RenderContext;
         DesignSize size = GetSize(render);
-        var quad = QuadPrimitive.Create(size,
-            render.GetTransformMatrix(VisualTransform, size, useScaling: true, aligned: false),
+        Matrix4x4 transform = GetVisualMatrix(render, size, useScaling: true, aligned: false);
+        if (Fullscreen)
+        {
+            DesignSize screen = render.DesignResolution.ToFloatSize();
+            float scale = Math.Min(screen.Width / size.Width, screen.Height / size.Height);
+            var viewport = render.GetTransformMatrix(Transform.Default, screen, true, false);
+            var background = QuadPrimitive.Create(screen, viewport, Vector2.Zero, Vector2.One, RgbaFloat.Black.ToVector4());
+            PushQuad(render, render.MainBatch, background, render.WhiteTexture, null);
+            transform = Matrix4x4.CreateScale(scale, scale, 1) * Matrix4x4.CreateTranslation(
+                (screen.Width - size.Width * scale) / 2, (screen.Height - size.Height * scale) / 2, 0) * viewport;
+        }
+        var quad = QuadPrimitive.Create(size, transform,
             Vector2.Zero, Vector2.One, Color.ToVector4());
         (Texture luma, Texture chroma) = _media.VideoFrames.GetDeviceTextures();
         render.MainBatch.PushVideo(quad, luma, chroma, _alpha, BlendMode, FilterMode, null);

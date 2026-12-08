@@ -62,6 +62,27 @@ public sealed class SystemMenuTests
     }
 
     [Fact]
+    public void RegisteredShortcutOpensItsScriptOnceAndSupportsUnbinding()
+    {
+        using var scripts = new Scripts();
+        var context = new TestContext();
+        var world = new World(context.MainProcess, context.MainThread);
+        var builtins = new TestBuiltins(world);
+        world.SetShortcut("m", "menu.nss");
+        Assert.True(world.TryBeginShortcut(scripts.Vm, [Key.M], TimeSpan.Zero));
+        world.CurrentProcess.MainThread.AdvanceScript(scripts.Vm, builtins);
+        Assert.Equal(new[] { "menu" }, builtins.Markers);
+        Assert.True(world.FinishSystemMenu());
+        Assert.False(world.TryBeginShortcut(scripts.Vm, [Key.M], TimeSpan.FromMilliseconds(299)));
+        Assert.True(world.TryBeginShortcut(scripts.Vm, [Key.M], TimeSpan.FromMilliseconds(300)));
+        world.CurrentProcess.MainThread.AdvanceScript(scripts.Vm, builtins);
+        Assert.True(world.FinishSystemMenu());
+        world.SetShortcut("M", null);
+        Assert.False(world.TryBeginShortcut(scripts.Vm, [Key.M], TimeSpan.FromSeconds(1)));
+        world.DisposeAll();
+    }
+
+    [Fact]
     public void EscapePublishesAPressPulseAfterDynamicMenuGlobalsAreAdded()
     {
         using var scripts = new Scripts();

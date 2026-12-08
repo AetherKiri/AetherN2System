@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 using NitroSharp.NsScript.Compiler;
@@ -12,6 +13,74 @@ namespace NitroSharp.NsScript.Tests;
 
 public sealed class SceneExecutionTests
 {
+    [Fact]
+    public void AudioCommandsPreserveRelativeTargetsAndAuthoredTiming()
+    {
+        using var script = new ScriptFiles("""
+            chapter main {
+                SetPan("voice", 240, -1000, null);
+                SetFrequency("voice", 500, @500, null);
+            }
+            """, "");
+        var result = script.Run();
+        var pan = Assert.Single(result.PanChanges);
+        Assert.Equal("voice", pan.Query);
+        Assert.Equal(TimeSpan.FromMilliseconds(240), pan.Duration);
+        Assert.False(pan.Amount.IsDelta);
+        Assert.Equal(-1f, (float)pan.Amount);
+        var rate = Assert.Single(result.FrequencyChanges);
+        Assert.Equal("voice", rate.Query);
+        Assert.Equal(TimeSpan.FromMilliseconds(500), rate.Duration);
+        Assert.True(rate.Amount.IsDelta);
+        Assert.Equal(.5f, (float)rate.Amount);
+    }
+
+    [Fact]
+    public void LargeSceneLoadsDialogueBeyondTheFirst64KiB()
+    {
+        // Keep the instructions in the compiled routine without executing the padding.
+        string padding = string.Concat(Enumerable.Repeat("$unused = 17;\n", 15000));
+        using var script = new ScriptFiles("""
+            chapter main { call_scene episode.nss->large; CreateChoice("returned"); }
+            """, """
+            scene large {
+                <PRE box>
+                [endpage]
+                Page in a large routine.
+                </PRE>
+                LoadText("large", "box", "@endpage", 200, 100, 0, 0);
+                return;
+            """ + "\n" + padding + "}");
+        var result = script.Run();
+        Assert.Single(result.Dialogues);
+        Assert.Equal(new[] { "returned" }, result.Choices);
+    }
+
+    [Fact]
+    public void RepeatedSceneNamePreservesSlotsAndUsesTheLastDeclaration()
+    {
+        using var script = new ScriptFiles("chapter main { call_scene episode.nss->pick; }", """
+            scene pick { CreateChoice("first"); }
+            scene pick { CreateChoice("last"); }
+            """);
+        Assert.Equal(new[] { "last" }, script.Run().Choices);
+    }
+
+    [Fact]
+    public void MissingLocalChoiceCallbackReturnsToSelectedRoute()
+    {
+        using var script = new ScriptFiles("""
+            chapter main {
+                $next = "episode.nss";
+                $hook = "@->" + $next + "_SELECT";
+                call_scene $hook;
+                $entry = $next + "->start";
+                call_scene $entry;
+            }
+            """, """scene start { CreateChoice("next"); }""");
+        Assert.Equal(new[] { "next" }, script.Run().Choices);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -391,6 +460,12 @@ public sealed class SceneExecutionTests
 
     private sealed class TestBuiltins : BuiltInFunctions
     {
+        public List<(string Query, TimeSpan Duration, NsRational Amount)> PanChanges { get; } = [];
+        public List<(string Query, TimeSpan Duration, NsRational Amount)> FrequencyChanges { get; } = [];
+        public override void SetPan(in EntityQuery query, TimeSpan duration, NsRational pan, NsEaseFunction ease)
+            => PanChanges.Add((query.ToString(), duration, pan));
+        public override void SetFrequency(in EntityQuery query, TimeSpan duration, NsRational rate, NsEaseFunction ease)
+            => FrequencyChanges.Add((query.ToString(), duration, rate));
         public List<string> Choices { get; } = [];
         public List<int> ChoiceScopeDepths { get; } = [];
         public List<string> CallScopeEvents { get; } = [];

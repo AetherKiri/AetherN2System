@@ -69,6 +69,43 @@ public sealed class ThreadExecutionTests
     }
 
     [Fact]
+    public void WaitPlayWithMovieTimeUsesMilliseconds()
+    {
+        using var script = new Script("chapter main { $Movie_Time2 = 450; WaitPlay(\"movie\", $Movie_Time2); }");
+        script.Advance();
+        Assert.Equal(TimeSpan.FromMilliseconds(450), script.Builtins.MediaTimeout);
+    }
+
+    [Theory]
+    [InlineData("-5", 4)]
+    [InlineData("0", 0)]
+    [InlineData("1", 0)]
+    [InlineData("200000", 32767)]
+    public void RandomAcceptsSignedDivisorsAndUsesTheNativeRange(string max, int highest)
+    {
+        using var script = new Script($"chapter main {{ $value = Random({max}); }}");
+        script.Advance();
+        int bound = int.Parse(max);
+        for (int i = 0; i < 64; i++)
+            Assert.InRange(script.Builtins.GetRandomNumber(bound), 0, highest);
+    }
+
+    [Theory]
+    [InlineData("true", null)]
+    [InlineData("null", null)]
+    [InlineData("-1", null)]
+    [InlineData("false", 0)]
+    [InlineData("0", 0)]
+    [InlineData("150", 150)]
+    public void AnimationWaitsDistinguishImmediateAndInfiniteTimeouts(string argument, int? milliseconds)
+    {
+        using var script = new Script($"chapter main {{ WaitFade(\"base\", {argument}); WaitZoom(\"base\", {argument}); }}");
+        script.Advance();
+        TimeSpan? expected = milliseconds is int ms ? TimeSpan.FromMilliseconds(ms) : null;
+        Assert.Equal(new[] { expected, expected }, script.Builtins.AnimationTimeouts);
+    }
+
+    [Fact]
     public void SliceBudgetBoundsLoopsThatNeverYield()
     {
         using var script = new Script("chapter main { while(true) { CreateChoice(\"loop\"); } }");
@@ -152,6 +189,11 @@ public sealed class ThreadExecutionTests
         public List<string> Choices { get; } = [];
         public Action? OnChoice;
         public (string, bool) MediaWait;
+        public TimeSpan? MediaTimeout;
+        public List<TimeSpan?> AnimationTimeouts { get; } = [];
+        public override void WaitFade(in EntityQuery query, TimeSpan? timeout) => AnimationTimeouts.Add(timeout);
+        public override void WaitZoom(in EntityQuery query, TimeSpan? timeout) => AnimationTimeouts.Add(timeout);
+        public override void WaitPlay(in EntityQuery query, TimeSpan timeout) => MediaTimeout = timeout;
         public override void WaitPlay(in EntityQuery query, bool allowSkip = false) => MediaWait = (query.ToString(), allowSkip);
         public override bool SaveExists(uint slot) => false;
         public override bool HandleInputEvents(in EntityQuery uiElementPath) => Pressed && uiElementPath.ToString() == "@target";

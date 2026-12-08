@@ -24,6 +24,7 @@ internal partial class Sprite : RenderItem
     }
 
     public SpriteTexture Texture => _texture;
+    internal bool TransparentSurface { get; init; }
 
     internal void ReplaceTexture(GraphicsDevice graphicsDevice, SpriteTexture texture)
     {
@@ -80,7 +81,7 @@ internal partial class Sprite : RenderItem
         (Vector2 uvTopLeft, Vector2 uvBottomRight) = displayedTexture.GetTexCoords(ctx);
         var quad = QuadPrimitive.Create(
             size,
-            ctx.GetTransformMatrix(VisualTransform, size, useScaling: true, aligned: false),
+            GetVisualMatrix(ctx, size, useScaling: true, aligned: false),
             uvTopLeft,
             uvBottomRight,
             Color.ToVector4()
@@ -169,8 +170,9 @@ internal readonly partial struct SpriteTexture : IDisposable
         => new(SpriteTextureKind.Owned, null, sourceRectangle, null, new TextureLease(target.ColorTarget, target),
             RgbaFloat.White, size, uvOrigin, uvExtent);
 
-    public static SpriteTexture FromBorrowedTexture(Texture texture)
-        => FromTexture(SpriteTextureKind.Borrowed, texture);
+    public static SpriteTexture FromBorrowedTexture(Texture texture, DesignSizeU? size = null,
+        DesignRectU? rectangle = null, Vector2? uvOrigin = null, Vector2? uvExtent = null)
+        => FromTexture(SpriteTextureKind.Borrowed, texture, size, rectangle, uvOrigin, uvExtent);
 
     private static SpriteTexture FromTexture(SpriteTextureKind kind, Texture texture,
         DesignSizeU? size = null, DesignRectU? sourceRectangle = null,

@@ -49,6 +49,42 @@ public sealed class SaveThreadTests
         Assert.Equal(2, builtins.Assertions);
     }
 
+    [Fact]
+    public void SaveMadeBeforeMediaDispatchResumesAfterTheSameCall()
+    {
+        const string source = """
+            chapter main {
+                MoviePlay("first", true);
+                assert(true);
+                DrawEffect("actor", 500, "LowWave", 0, 100, null);
+                MoviePlay("second", false);
+                assert(true);
+            }
+            """;
+        using var oldScript = new Script(source, legacyMedia: true);
+        var oldVm = oldScript.CreateVm();
+        var state = oldVm.CreateThread("test", "main")!.Value;
+        var before = new TestBuiltins();
+        for (int tick = 0; tick < 20 && before.Assertions == 0; tick++)
+            oldVm.Tick(ref state, before);
+        Assert.Equal(1, before.Assertions);
+        using var bytes = new MemoryStream();
+        using (var writer = new BinaryWriter(bytes, Encoding.UTF8, leaveOpen: true))
+            oldVm.WriteThreadState(writer, state);
+
+        using var newScript = new Script(source);
+        var newVm = newScript.CreateVm();
+        bytes.Position = 0;
+        using var reader = new BinaryReader(bytes);
+        state = newVm.ReadThreadState(reader);
+        var after = new TestBuiltins();
+        for (int tick = 0; tick < 20 && !state.DoneExecuting; tick++)
+            newVm.Tick(ref state, after);
+        Assert.True(state.DoneExecuting);
+        Assert.Equal(1, after.Assertions);
+        Assert.Equal(new[] { "LowWave", "second" }, after.Media);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
@@ -360,6 +396,40 @@ public sealed class SaveThreadTests
         Assert.Equal(2, builtins.Assertions);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void VersionTwoUsesTheSuspendedChapterToVerifyItsCaller(bool beforeInsertions)
+    {
+        using var script = new Script("""
+            chapter main {
+                if (false) { call_chapter first.nss->spare; }
+                $padding = 7;
+                call_chapter first.nss;
+                call_chapter second.nss;
+                assert(true);
+            }
+            """, new Dictionary<string, string> {
+                ["first.nss"] = "chapter main { } chapter spare { }",
+                ["second.nss"] = "chapter main { }"
+            });
+        var vm = script.CreateVm();
+        var state = vm.CreateThread("test", "main")!.Value;
+        var builtins = new TestBuiltins();
+        for (int i = 0; i < 20 && state.CallFrameStack.Count < 2; i++) vm.Tick(ref state, builtins);
+        Assert.Equal(2, state.CallFrameStack.Count);
+        Assert.Equal("first", state.CurrentFrame.Module.Name);
+        int returnAddress = state.CallFrameStack[0].ProgramCounter;
+        if (beforeInsertions) state.CallFrameStack[0].ProgramCounter -= NsxConstants.ChapterCallSize;
+        using BinaryReader reader = LegacyThreadReader(vm, state);
+        var restored = script.CreateVm();
+        var copy = restored.ReadThreadState(reader);
+        Assert.Equal(returnAddress, copy.CallFrameStack[0].ProgramCounter);
+        for (int i = 0; i < 30 && !copy.DoneExecuting; i++) restored.Tick(ref copy, builtins);
+        Assert.True(copy.DoneExecuting);
+        Assert.Equal(1, builtins.Assertions);
+    }
+
     [Fact]
     public void VmRejectsChangedBytecodeWithAnIdenticalSourceHash()
     {
@@ -410,17 +480,24 @@ public sealed class SaveThreadTests
         using (var writer = new BinaryWriter(current, Encoding.UTF8, leaveOpen: true))
             vm.WriteThreadState(writer, state);
 
-        Assert.Equal(1, state.CallFrameStack.Count);
         var legacy = new MemoryStream();
         using (var writer = new BinaryWriter(legacy, Encoding.UTF8, leaveOpen: true))
         {
             writer.Write(version);
-            writer.Write(1);
-            vm.WriteSaveModule(writer, state.CallFrameStack.AsSpan()[0].Module);
+            writer.Write(state.CallFrameStack.Count);
+            foreach (CallFrame frame in state.CallFrameStack.AsSpan())
+            {
+                vm.WriteSaveModule(writer, frame.Module);
+                writer.Write(frame.SubroutineIndex);
+                writer.Write(frame.ProgramCounter);
+                writer.Write(frame.EndPosition.HasValue);
+                if (frame.EndPosition is { } end) writer.Write(end);
+                writer.Write(frame.HasCallScope);
+                if (version == 2) NsScriptVM.WriteQuotedArguments(writer, frame.RuntimeInfo, frame.QuotedArguments);
+                else Assert.Empty(frame.RuntimeInfo.QuotedParameters);
+            }
         }
-        // These single-frame fixtures contain no quoted arguments, so the
-        // version 1 and 2 records only differ from version 3 by this hash.
-        current.Position = legacy.Position + NsxConstants.SaveLayoutHashSize;
+        current.Position = legacy.Position + state.CallFrameStack.Count * NsxConstants.SaveLayoutHashSize;
         current.CopyTo(legacy);
         legacy.Position = 0;
         return new BinaryReader(legacy);
@@ -447,6 +524,10 @@ public sealed class SaveThreadTests
     {
         public int Assertions;
         public int ScopeExits;
+        public readonly List<string> Media = [];
+        public override void DrawEffect(in EntityQuery query, TimeSpan duration, string effect,
+            int start, int end, NsEaseFunction ease) => Media.Add(effect);
+        public override void MoviePlay(string source, bool allowSkip) => Media.Add(source);
         public override Vector2 GetCursorPosition() => new(12, 34);
         public override void AssertTrue(bool value) { Assert.True(value); Assertions++; }
         public override void LeaveCallScope() => ScopeExits++;
@@ -455,14 +536,15 @@ public sealed class SaveThreadTests
     private sealed class Script : IDisposable
     {
         private readonly string _directory = Path.Combine(Path.GetTempPath(), "n2-save-thread-" + Guid.NewGuid().ToString("N"));
-        public Script(string source, Dictionary<string, string>? additionalSources = null)
+        public Script(string source, Dictionary<string, string>? additionalSources = null, bool legacyMedia = false)
         {
             Directory.CreateDirectory(_directory);
             File.WriteAllText(Path.Combine(_directory, "test.nss"), source, Encoding.UTF8);
             foreach ((string name, string text) in additionalSources ?? [])
                 File.WriteAllText(Path.Combine(_directory, name), text, Encoding.UTF8);
-            var compilation = new Compilation(_directory, Encoding.UTF8);
-            Assert.Empty(compilation.Emit([compilation.GetSourceModule("test.nss")], _directory, "globals").Diagnostics);
+            var compilation = new Compilation(_directory, Encoding.UTF8) { LegacyMediaCalls = legacyMedia };
+            var diagnostics = compilation.Emit([compilation.GetSourceModule("test.nss")], _directory, "globals").Diagnostics;
+            if (!legacyMedia) Assert.Empty(diagnostics);
         }
         public void ReplaceSource(string source) => File.WriteAllText(Path.Combine(_directory, "test.nss"), source, Encoding.UTF8);
         public NsScriptVM CreateVm() => new(new FileSystemNsxModuleLocator(_directory, _directory, Encoding.UTF8),

@@ -147,5 +147,13 @@ public enum BuiltInFunction : byte
     EnableDirect3DHAL = 243,
     CreateSurface = 244,
     SetSurface = 245,
-    SetEnableBacklog = 246
+    SetEnableBacklog = 246,
+    WaitFade = 247,
+    WaitZoom = 248,
+    SetShortcut = 249,
+    CreateStencil = 250,
+    CreateCamera = 251,
+    MoveCamera = 252,
+    DrawEffect = 253,
+    MoviePlay = 254
 }

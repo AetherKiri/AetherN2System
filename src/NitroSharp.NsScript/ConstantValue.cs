@@ -324,64 +324,54 @@ namespace NitroSharp.NsScript
             };
         }
 
+        private float? ArithmeticNumber => Type switch
+        {
+            BuiltInType.Numeric or BuiltInType.DeltaNumeric => FloatValue,
+            BuiltInType.Null => 0,
+            BuiltInType.Boolean => _numericValue,
+            _ => null
+        };
+
         public static ConstantValue operator /(in ConstantValue left, in ConstantValue right)
         {
-            return (left.Type, right.Type) switch
-            {
-                (BuiltInType.Numeric, BuiltInType.Numeric)
-                    => Number(left.AsNumber()!.Value / right.AsNumber()!.Value),
-                _   => InvalidBinOp("/", left.Type, right.Type)
-            };
+            if (left.ArithmeticNumber is not { } a || right.ArithmeticNumber is not { } b)
+                return InvalidBinOp("/", left.Type, right.Type);
+            // An omitted script argument has a zero numeric value.
+            return Number(b == 0 ? 0 : a / b);
         }
 
         public static ConstantValue operator %(in ConstantValue left, in ConstantValue right)
         {
-            return (left.Type, right.Type) switch
-            {
-                (BuiltInType.Numeric, BuiltInType.Numeric)
-                    => Number(left.AsNumber()!.Value % right.AsNumber()!.Value),
-                _   => InvalidBinOp("/", left.Type, right.Type)
-            };
+            if (left.ArithmeticNumber is not { } a || right.ArithmeticNumber is not { } b)
+                return InvalidBinOp("%", left.Type, right.Type);
+            // N2 extracts individual HUD digits using integer remainder
+            // after a floating-point division.
+            int divisor = (int)b;
+            return Number(divisor == 0 ? 0 : (long)(int)a % divisor);
         }
 
         public static ConstantValue operator<(in ConstantValue left, in ConstantValue right)
         {
-            return (left.Type, right.Type) switch
-            {
-                (BuiltInType.Numeric, BuiltInType.Numeric)
-                    => Boolean(left.AsNumber()!.Value < right.AsNumber()!.Value),
-                _   => InvalidBinOp("<", left.Type, right.Type)
-            };
+            return left.ArithmeticNumber is { } a && right.ArithmeticNumber is { } b
+                ? Boolean(a < b) : InvalidBinOp("<", left.Type, right.Type);
         }
 
         public static ConstantValue operator <=(in ConstantValue left, in ConstantValue right)
         {
-            return (left.Type, right.Type) switch
-            {
-                (BuiltInType.Numeric, BuiltInType.Numeric)
-                    => Boolean(left.AsNumber()!.Value <= right.AsNumber()!.Value),
-                _   => InvalidBinOp("<=", left.Type, right.Type)
-            };
+            return left.ArithmeticNumber is { } a && right.ArithmeticNumber is { } b
+                ? Boolean(a <= b) : InvalidBinOp("<=", left.Type, right.Type);
         }
 
         public static ConstantValue operator >(in ConstantValue left, in ConstantValue right)
         {
-            return (left.Type, right.Type) switch
-            {
-                (BuiltInType.Numeric, BuiltInType.Numeric)
-                    => Boolean(left.AsNumber()!.Value > right.AsNumber()!.Value),
-                _   => InvalidBinOp(">", left.Type, right.Type)
-            };
+            return left.ArithmeticNumber is { } a && right.ArithmeticNumber is { } b
+                ? Boolean(a > b) : InvalidBinOp(">", left.Type, right.Type);
         }
 
         public static ConstantValue operator >=(in ConstantValue left, in ConstantValue right)
         {
-            return (left.Type, right.Type) switch
-            {
-                (BuiltInType.Numeric, BuiltInType.Numeric)
-                    => Boolean(left.AsNumber()!.Value >= right.AsNumber()!.Value),
-                _   => InvalidBinOp(">=", left.Type, right.Type)
-            };
+            return left.ArithmeticNumber is { } a && right.ArithmeticNumber is { } b
+                ? Boolean(a >= b) : InvalidBinOp(">=", left.Type, right.Type);
         }
 
         public static ConstantValue operator ++(in ConstantValue value)

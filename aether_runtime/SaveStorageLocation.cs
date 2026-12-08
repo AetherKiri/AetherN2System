@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Security;
 using System.Text;
+using System.Text.Json;
 using NitroSharp.Common;
 
 namespace AetherN2System;
@@ -30,6 +31,50 @@ internal static class SaveStorageLocation
         return previous;
     }
 
+    internal static string? ImportArchivedSlots(string gameRoot, string writable, string destination,
+        string product, string profile)
+    {
+        string manifest = Path.Combine(gameRoot, "aether-save.json");
+        if (!File.Exists(manifest)) return null;
+        try
+        {
+            using var input = File.OpenRead(manifest);
+            if (input.Length > 8 * 1024 * 1024) return null;
+            byte[] contents = new byte[(int)input.Length];
+            input.ReadExactly(contents);
+            using var json = JsonDocument.Parse(contents);
+            JsonElement root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("format", out var format) || !format.ValueEquals("aether-saves")
+                || !root.TryGetProperty("version", out var version) || !version.TryGetInt32(out int v) || v != 1
+                || !root.TryGetProperty("engine", out var engine) || !engine.ValueEquals("n2system")
+                || !root.TryGetProperty("game_name", out var name) || name.GetString() is not { Length: > 0 } archived
+                || archived == product || !root.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array)
+                return null;
+
+            string identity = Identity(archived, profile);
+            string prefix = $"main/AetherN2System/{identity}/";
+            foreach (JsonElement entry in files.EnumerateArray())
+            {
+                if (!entry.TryGetProperty("path", out var path) || path.GetString() is not string value
+                    || !value.StartsWith(prefix, StringComparison.Ordinal) || !value.EndsWith(".sav", StringComparison.Ordinal))
+                    continue;
+                // The archive identifies the folder-derived product used when the
+                // slot was written. Keep existing slots and the active product for new saves.
+                string source = Path.Combine(gameRoot, "savedata", "AetherN2System", identity);
+                if (!Directory.Exists(source) || IsLink(source)) return null;
+                string revision = Convert.ToHexString(CacheNameHash.HashData(contents));
+                MigrateOnce(source, destination, Path.Combine(writable, ".imported-n2-" + Identity(destination, revision)));
+                return archived;
+            }
+        }
+        catch (Exception error) when (IsFileError(error) || error is JsonException or InvalidOperationException)
+        {
+            Console.Error.WriteLine($"[N2] Cannot read the imported save archive: {error.Message}");
+        }
+        return null;
+    }
+
     private static bool CanWrite(string directory)
     {
         string? probe = null;
@@ -53,14 +98,14 @@ internal static class SaveStorageLocation
         }
     }
 
-    private static void MigrateOnce(string source, string destination)
+    private static void MigrateOnce(string source, string destination, string? marker = null)
     {
         if (!Directory.Exists(source) || IsLink(source)) return;
         string targetIdentity = Convert.ToHexString(CacheNameHash.HashData(Encoding.UTF8.GetBytes(
             OperatingSystem.IsWindows() ? destination.ToUpperInvariant() : destination)))[..24];
         // Keep completion beside the old app data: deleting the entire game
         // savedata directory must not resurrect a previously migrated checkpoint.
-        string marker = Path.Combine(source, ".migrated-to-game-" + targetIdentity);
+        marker ??= Path.Combine(source, ".migrated-to-game-" + targetIdentity);
         if (File.Exists(marker)) return;
         long copied = 0;
         int files = 0, slots = 0;

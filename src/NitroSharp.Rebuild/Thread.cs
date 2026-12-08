@@ -126,7 +126,7 @@ internal sealed class Thread : Entity, IVmThread
         return true;
     }
 
-    internal void WaitForMedia(in EntityQuery query, bool allowSkip = false)
+    internal void WaitForMedia(in EntityQuery query, bool allowSkip = false, TimeSpan? deadline = null)
     {
         var targets = new List<Video>();
         var audioTargets = new List<AudioEntity>();
@@ -137,9 +137,13 @@ internal sealed class Thread : Entity, IVmThread
                 if (node is AudioEntity audio && audio.IsPlaybackWaitActive) audioTargets.Add(audio);
             }
         if (targets.Count > 0 || audioTargets.Count > 0)
-            Wait(new WaitOperation(WaitCondition.MediaCompleted, query, null)
+            Wait(new WaitOperation(WaitCondition.MediaCompleted, query, deadline)
                 { Videos = targets.ToArray(), Audio = audioTargets.ToArray(), AllowMovieSkip = allowSkip });
     }
+
+    internal void WaitForFullscreenMovie(Video video, bool allowSkip)
+        => Wait(new WaitOperation(WaitCondition.MediaCompleted, null, null)
+            { Videos = [video], AllowMovieSkip = allowSkip });
 
     internal void WaitForEntityActions(in EntityQuery query, TimeSpan? deadline = null)
     {

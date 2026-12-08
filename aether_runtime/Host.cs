@@ -180,9 +180,10 @@ internal static unsafe class Exports
     {
         string? file = FindFile(root, "aether-n2system.json") ?? FindFile(root, "profiles.json");
         JsonObjectBuilder builder = new(file);
-        PrepareLegacyScripts(builder, root, writable);
+        bool translatedLegacyNps = PrepareLegacyScripts(builder, root, writable);
         ApplyKnownInstallDefaults(builder, root);
         builder.Default("startupScript", "boot.nss");
+        bool folderNamedProduct = builder.EffectiveString("product.name") is null;
         builder.Default("product.name", Path.GetFileName(root));
         builder.Default(
             "product.displayName",
@@ -200,6 +201,7 @@ internal static unsafe class Exports
         builder.AddAutomaticMounts(builder.EffectiveString("dev.contentRoot") ?? root);
         using MemoryStream stream = new(builder.Bytes());
         GameProfile profile = GameProfile.Read(stream);
+        profile.TranslatedLegacyNps = translatedLegacyNps;
         string startup = Path.Combine(
             profile.ContentRoot,
             profile.ScriptRoot,
@@ -212,6 +214,9 @@ internal static unsafe class Exports
         // Checkpoints refer to script hashes and bytecode positions.
         string saveProfile = horizontal ? profile.Name + "\0muramasa-horizontal" : profile.Name;
         profile.SaveDataDirectory = SaveStorageLocation.Select(root, writable, profile.ProductName, saveProfile);
+        if (folderNamedProduct)
+            profile.ImportedSaveProduct = SaveStorageLocation.ImportArchivedSlots(root, writable,
+                profile.SaveDataDirectory, profile.ProductName, saveProfile);
         return profile;
     }
 
@@ -256,12 +261,12 @@ internal static unsafe class Exports
         }
     }
 
-    private static void PrepareLegacyScripts(JsonObjectBuilder builder, string root, string writable)
+    private static bool PrepareLegacyScripts(JsonObjectBuilder builder, string root, string writable)
     {
         if (builder.EffectiveString("startupScript") is not null
             || (FindFile(root, "game_cn.ini") ?? FindFile(root, "game.ini")) is null
             || !IsLegacyPak(FindFile(root, "script.pak"))
-            || !IsLegacyPak(FindFile(root, "system.pak"))) return;
+            || !IsLegacyPak(FindFile(root, "system.pak"))) return false;
 
         LegacyNpsInstallSettings install = LegacyNpsInstall.Prepare(root, writable);
         builder.Default("startupScript", install.StartupScript);
@@ -286,6 +291,7 @@ internal static unsafe class Exports
             Console.Error.WriteLine("[N2 legacy] " + diagnostic);
         if (install.Diagnostics.Count > 8)
             Console.Error.WriteLine($"[N2 legacy] {install.Diagnostics.Count - 8} additional compatibility notes; unsupported commands report their source and line when reached.");
+        return true;
     }
 
     private static bool IsLegacyPak(string? path)

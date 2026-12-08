@@ -520,6 +520,18 @@ namespace NitroSharp.NsScript.Syntax
 
             SyntaxTokenKind tk = _currentToken.Kind;
             TextSpan tkSpan = _currentToken.TextSpan;
+            int nameOffset = tk == SyntaxTokenKind.At ? 1 : 0;
+            if (PeekToken(nameOffset).Kind == SyntaxTokenKind.Identifier
+                && PeekToken(nameOffset).GetSigil() == SigilKind.None
+                && PeekToken(nameOffset + 1).Kind == SyntaxTokenKind.Asterisk
+                && PeekToken(nameOffset + 2).Kind is SyntaxTokenKind.CloseParen or SyntaxTokenKind.Comma
+                && (nameOffset == 0 || tkSpan.End == PeekToken(1).TextSpan.Start)
+                && PeekToken(nameOffset).TextSpan.End == PeekToken(nameOffset + 1).TextSpan.Start)
+            {
+                TextSpan span = TextSpan.FromBounds(tkSpan.Start, PeekToken(nameOffset + 1).TextSpan.End);
+                EatTokens(nameOffset + 2);
+                return new LiteralExpression(ConstantValue.String(SourceText.GetCharacterSpan(span).ToString()), span);
+            }
             if (SyntaxFacts.TryGetUnaryOperatorKind(tk) is { } unaryOperator)
             {
                 EatToken();
