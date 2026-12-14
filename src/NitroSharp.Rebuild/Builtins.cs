@@ -174,20 +174,52 @@ internal sealed partial class Builtins : BuiltInFunctions
     public override void CreateEffect(in EntityPath entityPath, int priority, NsCoordinate x, NsCoordinate y,
         uint width, uint height, string effectName)
     {
-        NsTone tone = effectName.Trim().ToLowerInvariant() switch
+        if (!ResolveEntityPath(entityPath, out EntityName name, out Entity? parent)) return;
+        RenderContext render = _ctx.RenderContext;
+        var size = new DesignSizeU(width, height);
+        string kind = effectName.Trim().ToLowerInvariant();
+        float Parameter(string key, float fallback) => _ctx.VM.GetHostVariable(key).AsNumber() ?? fallback;
+        if (kind == "lens")
+        {
+            var lens = new LensEffect(name, parent, priority, size,
+                Parameter("SYSTEM_effect_lens_curvature", 1000), Parameter("SYSTEM_effect_lens_distance", 1));
+            _world.AddEntity(lens.WithPosition(render, x, y));
+            return;
+        }
+        if (kind is "rain" or "drop")
+        {
+            AssetRef<Texture>? image = null;
+            if (kind == "drop")
+            {
+                string? path = _ctx.VM.GetHostVariable("SYSTEM_effect_drop_image").AsString();
+                if (string.IsNullOrEmpty(path) || (image = _ctx.Content.RequestTexture(path)) is null)
+                {
+                    _log.Warn($"Drop effect image '{path}' was not found.");
+                    return;
+                }
+            }
+            // The script interface uses the spelling "dencity".
+            var weather = new WeatherEffect(name, parent, priority, size, image,
+                (int)Parameter($"SYSTEM_effect_{kind}_dencity", kind == "rain" ? 128 : 256),
+                Parameter($"SYSTEM_effect_{kind}_speed", kind == "rain" ? 152 : 1),
+                Parameter("SYSTEM_effect_drop_swing", 0));
+            _world.AddEntity(weather.WithPosition(render, x, y));
+            return;
+        }
+        NsTone tone = kind switch
         {
             "monochrome" => NsTone.Monochrome,
             "sepia" => NsTone.Sepia,
+            "negaposi" => NsTone.NegaPosi,
+            "kitanoblue" => NsTone.KitanoBlue,
             _ => NsTone.None
         };
-        if (tone == NsTone.None && !effectName.Trim().Equals("Plain", StringComparison.OrdinalIgnoreCase))
+        if (tone == NsTone.None && kind != "plain")
         {
             _log.Warn($"Thread '{CurrentThread.Name.Value}' | CreateEffect '{effectName}' is not implemented");
             return;
         }
-        if (!ResolveEntityPath(entityPath, out EntityName name, out Entity? parent)) return;
-        RenderContext render = _ctx.RenderContext;
-        var effect = new PlainEffect(name, parent, priority, new DesignSizeU(width, height),
+        var effect = new PlainEffect(name, parent, priority, size,
             rectangle => render.CapturePresentedFrame(rectangle),
             texture => GraphicsUtils.DisposeAfterIdle(render.GraphicsDevice, texture), tone)
             .WithPosition(render, x, y);
@@ -1029,7 +1061,7 @@ internal sealed partial class Builtins : BuiltInFunctions
             foreach (Entity node in entity.DescendantsAndSelf())
                 // The native transition visits bitmap targets. A group can also
                 // contain text and other nodes that have no transition bitmap.
-                if (node is RenderItem visual and (Sprite or SolidColorRect or PlainEffect or FrameSequence))
+                if (node is RenderItem visual and (Sprite or SolidColorRect or PlainEffect or WeatherEffect or LensEffect or FrameSequence))
                     targets.Add(visual);
         if (targets.Count == 0)
         {

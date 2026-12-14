@@ -2,6 +2,7 @@
 """Verify SCREEN/VIDEO snapshots and passive Plain effects through the NativeAOT ABI."""
 import ctypes as C
 import pathlib
+import shutil
 import sys
 import tempfile
 import time
@@ -39,12 +40,16 @@ with tempfile.TemporaryDirectory(prefix='aether-mask-transition-') as cache:
             return tuple(C.string_at(C.addressof(frame.pixels.contents) + offset, 4))
         def near(actual, expected):
             assert all(abs(a - b) <= 2 for a, b in zip(actual, expected)), (actual, expected)
-        def advance(count=30):
-            check(lib.aether_n2system_event(handle, 1, 40, 0, 0))
+        def advance(count=30, key=40):
+            check(lib.aether_n2system_event(handle, 1, key, 0, 0))
             tick()
-            check(lib.aether_n2system_event(handle, 2, 40, 0, 0))
+            check(lib.aether_n2system_event(handle, 2, key, 0, 0))
             tick(count)
-        check(lib.aether_n2system_create(str(root / 'aether_runtime/fixtures/plain_blur').encode(),
+        def scanline():
+            return [sample(x, 90) for x in range(width)]
+        game = shutil.copytree(root / 'aether_runtime/fixtures/plain_blur', pathlib.Path(cache) / 'game',
+                               ignore=shutil.ignore_patterns('savedata'))
+        check(lib.aether_n2system_create(str(game).encode(),
             str(pathlib.Path(cache) / str(width)).encode(), width, height, C.byref(handle)))
         try:
             deadline = time.monotonic() + 5
@@ -102,6 +107,31 @@ with tempfile.TemporaryDirectory(prefix='aether-mask-transition-') as cache:
                 assert r == g == b
             advance()
             assert [sample(x, 60) for x in (40, 41, 42, 43)] == original
-            print(f'{width}x{height}: sepia, monochrome, passive/cropped GPU blur, NOMORE32, NORMAL retention and null restoration passed')
+            advance()
+            near(sample(160, 90), (191, 127, 63, 255))
+            advance()
+            gray = (28 * 64 >> 8) + (151 * 128 >> 8) + (77 * 192 >> 8)
+            near(sample(160, 90), (gray, gray + 20, gray + 80, 255))
+            advance()
+            near(sample(160, 90), (64, 128, 192, 255))
+            advance()
+            rain = scanline()
+            tick(5)
+            assert rain[:160] != scanline()[:160] and len(set(rain[160:])) == 1
+            advance()
+            falling = scanline()
+            tick(12)
+            assert falling != scanline(), 'drop texture did not move'
+            advance()
+            stripes = scanline()
+            advance()
+            lens = scanline()
+            assert lens != stripes and len(set(lens)) > 2, 'lens did not refract the background'
+            advance(key=62)
+            advance()
+            assert scanline() == stripes, 'lens persisted after deletion'
+            advance(key=66)
+            assert scanline() == lens, 'lens did not survive quickload'
+            print(f'{width}x{height} GPU blur, tone filters, rain, textured drops, lens and restoration passed')
         finally:
             lib.aether_n2system_destroy(handle)

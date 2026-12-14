@@ -438,7 +438,8 @@ namespace NitroSharp.NsScript.Syntax
                 case '\r':
                 case '\n':
                     int newlineSequenceLength = ScanEndOfLineSequence();
-                    if (newlineSequenceLength == 2)
+                    // A run of one or more empty lines is a single dialogue page break.
+                    if (newlineSequenceLength >= 2)
                     {
                         token.TextSpan = CurrentLexemeSpan;
                         token.Kind = SyntaxTokenKind.MarkupBlankLine;
@@ -729,7 +730,7 @@ namespace NitroSharp.NsScript.Syntax
                 int newlineSequenceLength = ScanEndOfLineSequence();
                 switch (newlineSequenceLength)
                 {
-                    case 2:
+                    case >= 2:
                         SetPosition(pos);
                         goto exit;
                     case 0:
@@ -870,7 +871,7 @@ namespace NitroSharp.NsScript.Syntax
             StartScanning();
             int pos = Position;
             int newlineSeqLen = ScanEndOfLineSequence();
-            if (newlineSeqLen == 2)
+            if (newlineSeqLen >= 2)
             {
                 SetPosition(pos);
             }

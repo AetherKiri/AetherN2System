@@ -14,6 +14,27 @@ public class DialogueLexingTests
         AssertTokens(text, expectedTokens);
     }
 
+    [Theory]
+    [InlineData("\n\n")]
+    [InlineData("\r\n\r\n\r\n")]
+    [InlineData("\n\n\n\n")]
+    [InlineData("\r\n\n\r")]
+    public void BlankLineRunIsOnePageBreakAroundInlineCode(string separator)
+    {
+        AssertTokens($"First\nline{separator}{{}}Second{{}}{separator}Third",
+        [
+            (SyntaxTokenKind.Markup, "First\nline"),
+            (SyntaxTokenKind.MarkupBlankLine, separator),
+            (SyntaxTokenKind.OpenBrace, "{"),
+            (SyntaxTokenKind.CloseBrace, "}"),
+            (SyntaxTokenKind.Markup, "Second"),
+            (SyntaxTokenKind.OpenBrace, "{"),
+            (SyntaxTokenKind.CloseBrace, "}"),
+            (SyntaxTokenKind.MarkupBlankLine, separator),
+            (SyntaxTokenKind.Markup, "Third")
+        ]);
+    }
+
     public static IEnumerable<object[]> GetTestData()
     {
         yield return

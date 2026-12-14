@@ -2,6 +2,7 @@
 """Check prepared/entered/retired dialogue pages through rendered NativeAOT frames."""
 import ctypes as C
 import pathlib
+import shutil
 import sys
 import tempfile
 
@@ -48,7 +49,12 @@ with tempfile.TemporaryDirectory(prefix='aether-dialogue-lifecycle-') as cache:
         check(lib.aether_n2system_event(handle, 5, 1, 500, 300))
         tick(2)
 
-    check(lib.aether_n2system_create(str(root / 'aether_runtime/fixtures/dialogue_lifecycle').encode(),
+    fixtures = root / 'aether_runtime/fixtures'
+    game = shutil.copytree(fixtures / 'dialogue_lifecycle', pathlib.Path(cache) / 'game',
+                           ignore=shutil.ignore_patterns('savedata'))
+    for i, color in enumerate(('red', 'blue'), start=1):
+        shutil.copyfile(fixtures / 'frame_sequence/frames' / (color + '.png'), game / f'skip-{i:02d}.png')
+    check(lib.aether_n2system_create(str(game).encode(),
                                    cache.encode(), 640, 360, C.byref(handle)))
     try:
         tick(30)
@@ -72,10 +78,30 @@ with tempfile.TemporaryDirectory(prefix='aether-dialogue-lifecycle-') as cache:
         click()
         tick(5)
         assert max(region()[::4]) > 100, 'second page did not enter'
+        first_speaker = region()
+        tick(90)
+        assert phase() == (0, 0, 255, 255), 'speaker changed without input'
+        assert region() == first_speaker, 'dialogue changed without input'
+        click()
+        tick(5)
+        assert phase() == (255, 0, 0, 255), 'extra blank lines required extra clicks'
+        assert region() != first_speaker and max(region()[::4]) > 100, 'speaker text did not change'
         click()
         tick(5)
         assert phase() == (255, 255, 255, 255), 'completed page did not retire'
         assert region() == backdrop, 'immediate Disused retained completed text'
-        print('Prepared WaitText, hidden load, window fade, Enter, active wait and both Disused paths passed')
+        click()
+        frames = set()
+        for _ in range(30):
+            tick()
+            frames.add(tuple(region(320, 180, 321, 181)))
+        assert {(255, 0, 0, 255), (0, 0, 255, 255)} <= frames, 'express skip animation missing'
+        click()
+        tick(20)
+        assert phase() == (0, 128, 0, 255), 'interrupt did not stop skip or also advanced'
+        assert region() == backdrop, 'express skip covered resumed dialogue'
+        click()
+        assert phase() == (0, 0, 255, 255), 'ordinary input did not resume'
+        print('Dialogue lifecycle, speaker page breaks, express skip animation and cancellation passed')
     finally:
         lib.aether_n2system_destroy(handle)

@@ -87,7 +87,7 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
             case NsEntityAction.EnableFiltering:
                 FilterMode = FilterMode.Linear;
                 return true;
-            case NsEntityAction.DestroyWhenIdle when this is Sprite or PlainEffect or SolidColorRect or TextBlock:
+            case NsEntityAction.DestroyWhenIdle when this is Sprite or PlainEffect or WeatherEffect or LensEffect or SolidColorRect or TextBlock:
                 RetireWhenIdle = true;
                 return true;
             case NsEntityAction.HideWithText:
@@ -102,7 +102,7 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
             case NsEntityAction.SetAdditiveBlend:
                 BlendMode = NitroSharp.Graphics.BlendMode.Additive;
                 return true;
-            case NsEntityAction.SetReverseSubtractiveBlend when this is Sprite or SolidColorRect or PlainEffect or FrameSequence:
+            case NsEntityAction.SetReverseSubtractiveBlend when this is Sprite or SolidColorRect or PlainEffect or WeatherEffect or LensEffect or FrameSequence:
                 BlendMode = NitroSharp.Graphics.BlendMode.ReverseSubtractive;
                 return true;
             case NsEntityAction.SetNormalBlend:

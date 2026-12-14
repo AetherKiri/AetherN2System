@@ -86,6 +86,7 @@ internal sealed class GameContext : IDisposable
 
     private long _hostFrame;
     private long _hostTicks;
+    private readonly ExpressSkipDisplay _expressSkip = new();
 
     internal void Step(float milliseconds)
     {
@@ -102,6 +103,7 @@ internal sealed class GameContext : IDisposable
         Release(World.DisposeAll);
         Release(InputContext.Dispose);
         Release(() => AudioContext.DisposeAsync().AsTask().GetAwaiter().GetResult());
+        Release(_expressSkip.Dispose);
         Release(Content.Dispose);
         Release(RenderContext.Dispose);
         Release(GlyphRasterizer.Dispose);
@@ -128,13 +130,14 @@ internal sealed class GameContext : IDisposable
         RenderContext.BeginFrame(FrameStamp);
         World.BeginFrame();
         World.Update(this);
+        _expressSkip.Update(this);
         RenderTarget? storyFrame = null;
         if (Content.ResolveAssets())
         {
             RenderContext.ResolveGlyphs();
             storyFrame = Saves.RecordStoryThumbnail();
             RenderContext.MainBatch.Clear(RgbaFloat.Black);
-            World.Render(this);
+            if (!_expressSkip.TryRender(RenderContext)) World.Render(this);
         }
         RenderContext.EndFrame();
         RenderContext.Present();

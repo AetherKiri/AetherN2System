@@ -10,7 +10,9 @@ internal enum EffectKind : byte
     Blit,
     Grayscale,
     BoxBlur,
-    Sepia
+    Sepia,
+    NegaPosi,
+    KitanoBlue
 }
 
 internal readonly record struct EffectDescription(EffectKind Kind, byte NumberOfPasses = 1);
