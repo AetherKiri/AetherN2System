@@ -66,7 +66,7 @@ public enum NsAudioKind
     Voice
 }
 
-public enum NsTone : byte { None, Monochrome, Sepia }
+public enum NsTone : byte { None, Monochrome, Sepia, NegaPosi, KitanoBlue }
 
 public enum NsVoiceAction
 {

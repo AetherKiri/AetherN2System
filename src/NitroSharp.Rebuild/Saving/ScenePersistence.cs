@@ -27,7 +27,8 @@ namespace NitroSharp.Saving
         {
             Process, Blank, CallScope, Thread, Image, Sprite, SolidColor, DialogueBox,
             DialoguePage, TextBlock, FrameSequence, Audio, Video, Scrollbar, Choice,
-            MouseState, PlainEffect, AlphaMask, TransparentSurface, MonochromeEffect, SepiaEffect, Stencil, ShadedAlphaMask, Camera
+            MouseState, PlainEffect, AlphaMask, TransparentSurface, MonochromeEffect, SepiaEffect, Stencil, ShadedAlphaMask, Camera,
+            NegaPosiEffect, KitanoBlueEffect, Weather, Lens
         }
 
         public static byte[] Capture(GameContext ctx, Process process)
@@ -49,7 +50,8 @@ namespace NitroSharp.Saving
                 writer.Write(entity.Parent is null ? -1 : Id(entity.Parent));
                 writer.Write(entity.IsEnabled);
                 writer.Write(entity.IsLocked);
-                if (entity is PlainEffect or SolidColorRect or TextBlock or AudioEntity or Thread) writer.Write(entity.RetireWhenIdle);
+                if (entity is PlainEffect or WeatherEffect or LensEffect or SolidColorRect or TextBlock or AudioEntity or Thread)
+                    writer.Write(entity.RetireWhenIdle);
                 writer.Write(entity is RenderItem renderItem ? renderItem.Priority : 0);
                 switch (entity)
                 {
@@ -79,6 +81,8 @@ namespace NitroSharp.Saving
                     case ChoiceEntity choice: choice.WriteChoiceSave(writer, Id); break;
                     case MouseStateEntity mouse: writer.Write(mouse.IsVisible); break;
                     case PlainEffect plain: plain.WritePlainSave(writer, ctx); break;
+                    case WeatherEffect weather: weather.WriteSave(writer); break;
+                    case LensEffect lens: lens.WriteSave(writer); break;
                     case AlphaMask mask:
                         if (mask.StencilLevel is { } level) writer.Write(level);
                         if (kind != Kind.AlphaMask) writer.Write(mask.BlurPasses);
@@ -139,7 +143,10 @@ namespace NitroSharp.Saving
                     if (parent?.TryGetChild(name) is not null) throw new InvalidDataException("Duplicate saved sibling name.");
                     bool enabled = reader.ReadBoolean();
                     bool locked = reader.ReadBoolean();
-                    bool retire = hasRetirement && kind is (Kind.PlainEffect or Kind.MonochromeEffect or Kind.SepiaEffect or Kind.SolidColor or Kind.TextBlock or Kind.Audio or Kind.Thread) && reader.ReadBoolean();
+                    bool retire = hasRetirement && kind is (Kind.PlainEffect or Kind.MonochromeEffect or Kind.SepiaEffect
+                        or Kind.NegaPosiEffect or Kind.KitanoBlueEffect or Kind.Weather or Kind.Lens
+                        or Kind.SolidColor or Kind.TextBlock or Kind.Audio or Kind.Thread)
+                        && reader.ReadBoolean();
                     int priority = reader.ReadInt32();
                     Entity entity = kind switch
                     {
@@ -150,6 +157,8 @@ namespace NitroSharp.Saving
                         Kind.Image => new Image(name, parent, SpriteTexture.ReadSave(reader, ctx)),
                         Kind.Sprite or Kind.TransparentSurface => ReadSprite(),
                         Kind.Camera => new SceneCamera(name, parent, reader.ReadInt32()),
+                        Kind.Weather => WeatherEffect.ReadSave(name, parent, priority, reader, ctx),
+                        Kind.Lens => LensEffect.ReadSave(name, parent, priority, reader),
                         Kind.SolidColor => new SolidColorRect(name, parent, priority, RgbaFloat.White, SaveIO.ReadSize(reader)),
                         Kind.DialogueBox => new DialogueBox(name, parent, priority, SaveIO.ReadSize(reader), reader.ReadBoolean()),
                         Kind.DialoguePage => ReadPage(),
@@ -164,6 +173,8 @@ namespace NitroSharp.Saving
                         Kind.PlainEffect => PlainEffect.ReadPlainSave(name, parent, priority, reader, ctx, !hasRetirement && locked),
                         Kind.MonochromeEffect or Kind.SepiaEffect => PlainEffect.ReadPlainSave(name, parent, priority, reader, ctx, false,
                             kind == Kind.SepiaEffect ? NsTone.Sepia : NsTone.Monochrome),
+                        Kind.NegaPosiEffect or Kind.KitanoBlueEffect => PlainEffect.ReadPlainSave(name, parent, priority, reader, ctx, false,
+                            kind == Kind.NegaPosiEffect ? NsTone.NegaPosi : NsTone.KitanoBlue),
                         _ => throw new InvalidDataException($"Unknown saved entity type: {kind}.")
                     };
                     if (retire) entity.RetireWhenIdle = true;
@@ -268,8 +279,11 @@ namespace NitroSharp.Saving
             DialoguePage => Kind.DialoguePage, TextBlock => Kind.TextBlock, FrameSequence => Kind.FrameSequence,
             AudioEntity => Kind.Audio, Video => Kind.Video, ChoiceEntity => Kind.Choice,
             MouseStateEntity => Kind.MouseState,
+            WeatherEffect => Kind.Weather, LensEffect => Kind.Lens,
             PlainEffect { Tone: NsTone.Monochrome } => Kind.MonochromeEffect,
             PlainEffect { Tone: NsTone.Sepia } => Kind.SepiaEffect,
+            PlainEffect { Tone: NsTone.NegaPosi } => Kind.NegaPosiEffect,
+            PlainEffect { Tone: NsTone.KitanoBlue } => Kind.KitanoBlueEffect,
             PlainEffect => Kind.PlainEffect, AlphaMask { StencilLevel: not null } => Kind.Stencil,
             AlphaMask { BlurPasses: > 0 } => Kind.ShadedAlphaMask, AlphaMask => Kind.AlphaMask,
             LegacySceneTransition => throw new NotSupportedException("Saving during a scene transition is not supported; wait until the transition completes."),

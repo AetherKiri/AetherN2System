@@ -53,6 +53,8 @@ internal sealed partial class Process : Entity
         {
             if (items[i] is PlainEffect { Tone: not NsTone.None } effect)
                 effect.PrepareColorFrame(ctx, items[..i]);
+            else if (items[i] is LensEffect lens)
+                lens.Capture(ctx, items[..i]);
             items[i].Render(ctx);
         }
     }

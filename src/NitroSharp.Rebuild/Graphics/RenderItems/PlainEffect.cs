@@ -99,7 +99,7 @@ internal sealed partial class PlainEffect : RenderItem
             render.FilterScene(source, target, EffectKind.BoxBlur);
             (source, target) = (target, source);
         }
-        render.FilterScene(source, target, Tone == NsTone.Sepia ? EffectKind.Sepia : EffectKind.Grayscale);
+        render.FilterScene(source, target, SnapshotEffects.Filter(Tone));
         if (_snapshot is { Kind: not SpriteTextureKind.Borrowed } previous) _release(previous);
         _snapshot = render.SceneTexture(target, _sourceRectangle, borrowed: true);
     }

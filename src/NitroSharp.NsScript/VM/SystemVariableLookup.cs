@@ -201,6 +201,7 @@ public sealed class SystemVariableLookup
     public ref ConstantValue LastText => ref Var(_lastText);
 
     public bool IsSkipping => _skip >= 0 && (_vm.GetVariable(_skip).AsBool() ?? false);
+    public bool IsExpressSkipping => IsSkipping && _skipExpress >= 0 && _vm.GetFlag(_skipExpress).AsBool() == true;
     public bool IsTextErased => _textErase >= 0 && (_vm.GetVariable(_textErase).AsBool() ?? false);
 
     public void CancelSkip()

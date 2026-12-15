@@ -7,6 +7,15 @@ namespace NitroSharp.Graphics;
 
 internal static class SnapshotEffects
 {
+    internal static EffectKind Filter(NsTone tone) => tone switch
+    {
+        NsTone.Monochrome => EffectKind.Grayscale,
+        NsTone.Sepia => EffectKind.Sepia,
+        NsTone.NegaPosi => EffectKind.NegaPosi,
+        NsTone.KitanoBlue => EffectKind.KitanoBlue,
+        _ => throw new ArgumentOutOfRangeException(nameof(tone))
+    };
+
     public static SpriteTexture Apply(RenderContext context, in SpriteTexture source, uint blurPasses, NsTone tone = NsTone.None)
     {
         Texture input = source.Resolve(context);
@@ -33,8 +42,7 @@ internal static class SnapshotEffects
                 commands.SetFullViewports();
                 commands.SetFullScissorRect(0);
                 commands.ClearColorTarget(0, RgbaFloat.Clear);
-                commands.SetPipeline(resources.GetPipeline(pass < blurPasses ? EffectKind.BoxBlur
-                    : tone == NsTone.Sepia ? EffectKind.Sepia : EffectKind.Grayscale));
+                commands.SetPipeline(resources.GetPipeline(pass < blurPasses ? EffectKind.BoxBlur : Filter(tone)));
                 commands.SetGraphicsResourceSet(0, bindings[pass == 0 ? 0 : pass % 2 == 0 ? 2 : 1]);
                 commands.Draw(3);
             }
