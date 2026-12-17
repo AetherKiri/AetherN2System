@@ -19,10 +19,12 @@ public sealed class SyntaxTree
     internal DiagnosticBuilder DiagnosticBuilder { get; }
     public ImmutableArray<Diagnostic> Diagnostics => DiagnosticBuilder.ToImmutable();
 
-    public static SyntaxTree ParseText(SourceText sourceText)
+    public static SyntaxTree ParseText(SourceText sourceText) => ParseText(sourceText, false);
+
+    internal static SyntaxTree ParseText(SourceText sourceText, bool legacyDialogueBreaks)
     {
         var diagnostics = new DiagnosticBuilder();
-        var parser = new Parser(new Lexer(sourceText, diagnostics));
+        var parser = new Parser(new Lexer(sourceText, diagnostics) { LegacyDialogueBreaks = legacyDialogueBreaks });
         SourceFileRoot root = parser.ParseSourceFile();
         return new SyntaxTree(sourceText, root, diagnostics);
     }

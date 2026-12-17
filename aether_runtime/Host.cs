@@ -215,8 +215,13 @@ internal static unsafe class Exports
         string saveProfile = horizontal ? profile.Name + "\0muramasa-horizontal" : profile.Name;
         profile.SaveDataDirectory = SaveStorageLocation.Select(root, writable, profile.ProductName, saveProfile);
         if (folderNamedProduct)
+        {
             profile.ImportedSaveProduct = SaveStorageLocation.ImportArchivedSlots(root, writable,
                 profile.SaveDataDirectory, profile.ProductName, saveProfile);
+            if (!horizontal && profile.NpaScheme == "muramasa")
+                profile.LocalizedSaveProduct = SaveStorageLocation.ImportLocalizedSlots(root, writable,
+                    profile.SaveDataDirectory, profile.ProductName, saveProfile);
+        }
         return profile;
     }
 

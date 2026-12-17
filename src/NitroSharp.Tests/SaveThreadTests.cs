@@ -250,7 +250,7 @@ public sealed class SaveThreadTests
             thread.WriteSave(writer, vm, entity => Array.IndexOf(entities, entity), TimeSpan.FromSeconds(10));
         bytes.Position = 0;
         using var reader = new BinaryReader(bytes, Encoding.UTF8, leaveOpen: true);
-        var copy = Thread.ReadSave(EntityName.Parse("copy"), process, reader, vm, TimeSpan.FromSeconds(30), out var resolve);
+        var copy = Thread.ReadSave(EntityName.Parse("copy"), process, reader, vm, TimeSpan.FromSeconds(30), new SaveDialoguePositions(), out var resolve);
         resolve(entities);
         Assert.Same(scope, copy.EntityContext);
         Assert.Equal(0, copy.AdvanceScript(vm, new TestBuiltins()));
@@ -431,6 +431,77 @@ public sealed class SaveThreadTests
     }
 
     [Fact]
+    public void OldBlankLinesRelocateRoutineInlineCodeAndPageWithoutChangingNewSaves()
+    {
+        const string source = """
+            chapter main {
+            <PRE dialogue>
+            [speakers]
+            First.
+
+
+            { assert(true); }
+            Second.
+
+            Third.
+            </PRE>
+            }
+            chapter later { assert(true); }
+            """;
+        using var original = new Script(source, legacyBreaks: true);
+        using var current = new Script(source);
+        var oldVm = original.CreateVm();
+        var vm = current.CreateVm();
+        var positions = new SaveDialoguePositions();
+        var later = oldVm.CreateThread("test", "later")!.Value;
+        var restored = RoundTrip(oldVm, vm, later, positions);
+        Assert.NotEqual(later.CurrentFrame.ProgramCounter, restored.CurrentFrame.ProgramCounter);
+        Assert.Equal(vm.CreateThread("test", "later")!.Value.CurrentFrame.ProgramCounter, restored.CurrentFrame.ProgramCounter);
+
+        var oldModule = oldVm.GetSaveModule("test");
+        var module = vm.GetSaveModule("test");
+        var oldToken = new DialogueBlockToken("dialogue", "speakers", oldModule, 0, 0);
+        var token = new DialogueBlockToken("dialogue", "speakers", module, 0, 0);
+        var oldParts = oldModule.GetSubroutine(0).DialogueBlocks[0].Parts;
+        var parts = module.GetSubroutine(0).DialogueBlocks[0].Parts;
+        var code = oldParts.OfType<CompiledDialogueBlockPart.CodeBlock>().Single();
+        var updated = parts.OfType<CompiledDialogueBlockPart.CodeBlock>().Single();
+        int consumed = oldParts.IndexOf(code) + 1;
+        int mapped = parts.IndexOf(updated) + 1;
+        Assert.True(mapped > consumed);
+        Assert.Equal(mapped, positions.Restore(token, consumed));
+        Assert.Equal(parts.Length, positions.Restore(token, oldParts.Length));
+        Assert.Throws<InvalidDataException>(() => positions.Restore(token, oldParts.Length + 1));
+
+        var inline = oldVm.CreateDialogueCodeThread(oldToken, code);
+        var copy = RoundTrip(oldVm, vm, inline, positions);
+        Assert.Equal(updated.Position, copy.CurrentFrame.ProgramCounter);
+        Assert.Equal(updated.Position + updated.Length, copy.CurrentFrame.EndPosition);
+        var freshPositions = new SaveDialoguePositions();
+        var resaved = RoundTrip(vm, vm, copy, freshPositions);
+        Assert.Equal(mapped, freshPositions.Restore(token, mapped));
+        var builtins = new TestBuiltins();
+        for (int tick = 0; tick < 20 && !resaved.DoneExecuting; tick++) vm.Tick(ref resaved, builtins);
+        Assert.True(resaved.DoneExecuting);
+        Assert.Equal(1, builtins.Assertions);
+
+        // A valid layout hash must not make a PC in non-executable markup valid.
+        inline.CurrentFrame.ProgramCounter = oldModule.GetSubroutine(0).DialogueBlocks[0].Position;
+        Assert.Throws<InvalidDataException>(() => RoundTrip(oldVm, vm, inline, positions));
+
+        static NsScriptThreadState RoundTrip(NsScriptVM from, NsScriptVM to, NsScriptThreadState state,
+            SaveDialoguePositions positions)
+        {
+            using var bytes = new MemoryStream();
+            using (var writer = new BinaryWriter(bytes, Encoding.UTF8, leaveOpen: true))
+                from.WriteThreadState(writer, state);
+            bytes.Position = 0;
+            using var reader = new BinaryReader(bytes);
+            return to.ReadThreadState(reader, positions);
+        }
+    }
+
+    [Fact]
     public void VmRejectsChangedBytecodeWithAnIdenticalSourceHash()
     {
         const string source = "chapter main { Wait(1); }";
@@ -536,13 +607,14 @@ public sealed class SaveThreadTests
     private sealed class Script : IDisposable
     {
         private readonly string _directory = Path.Combine(Path.GetTempPath(), "n2-save-thread-" + Guid.NewGuid().ToString("N"));
-        public Script(string source, Dictionary<string, string>? additionalSources = null, bool legacyMedia = false)
+        public Script(string source, Dictionary<string, string>? additionalSources = null, bool legacyMedia = false,
+            bool legacyBreaks = false)
         {
             Directory.CreateDirectory(_directory);
             File.WriteAllText(Path.Combine(_directory, "test.nss"), source, Encoding.UTF8);
             foreach ((string name, string text) in additionalSources ?? [])
                 File.WriteAllText(Path.Combine(_directory, name), text, Encoding.UTF8);
-            var compilation = new Compilation(_directory, Encoding.UTF8) { LegacyMediaCalls = legacyMedia };
+            var compilation = new Compilation(_directory, Encoding.UTF8) { LegacyMediaCalls = legacyMedia, LegacyDialogueBreaks = legacyBreaks };
             var diagnostics = compilation.Emit([compilation.GetSourceModule("test.nss")], _directory, "globals").Diagnostics;
             if (!legacyMedia) Assert.Empty(diagnostics);
         }

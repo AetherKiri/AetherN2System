@@ -7,7 +7,8 @@ namespace NitroSharp.Saving;
 
 // The checkpoint is one atomic file. Menu sidecars are deliberately separate:
 // authored scripts write their own comments, chapter names and dates.
-internal sealed class SaveSlotStorage(string directory, string product, string profile, string? importedProduct = null)
+internal sealed class SaveSlotStorage(string directory, string product, string profile, string? importedProduct = null,
+    string? localizedProduct = null)
 {
     private const ulong Magic = 0x3156415353324E41; // AN2SSAV1
     internal const int MaximumPayloadLength = 256 * 1024 * 1024;
@@ -71,7 +72,7 @@ internal sealed class SaveSlotStorage(string directory, string product, string p
     private bool MatchesIdentity(BinaryReader reader)
     {
         string storedProduct = reader.ReadString();
-        return (storedProduct == product || storedProduct == importedProduct) && reader.ReadString() == profile;
+        return (storedProduct == product || storedProduct == importedProduct || storedProduct == localizedProduct) && reader.ReadString() == profile;
     }
 
     public void Delete(uint slot)

@@ -5,6 +5,7 @@ using System.Security;
 using System.Text;
 using System.Text.Json;
 using NitroSharp.Common;
+using NitroSharp.Saving;
 
 namespace AetherN2System;
 
@@ -73,6 +74,86 @@ internal static class SaveStorageLocation
             Console.Error.WriteLine($"[N2] Cannot read the imported save archive: {error.Message}");
         }
         return null;
+    }
+
+    // These two folder names identify the same base game. Do not apply the
+    // alias to an explicit product, the standalone expansion or a patch profile.
+    internal static string? ImportLocalizedSlots(string gameRoot, string writable, string destination,
+        string product, string profile)
+    {
+        string? alias = product switch
+        {
+            "装甲恶鬼村正" => "装甲悪鬼村正",
+            "装甲悪鬼村正" => "装甲恶鬼村正",
+            _ => null
+        };
+        if (alias is null) return null;
+        string savedata = Path.Combine(gameRoot, "savedata");
+        string engine = Path.Combine(savedata, "AetherN2System");
+        string alternate = Identity(alias, profile);
+        long remaining = MaximumMigrationLength;
+        int budget = MaximumMigrationFiles;
+        foreach (string root in new[] { destination, Path.Combine(engine, alternate),
+            Path.Combine(writable, "savedata", alternate), engine, savedata })
+        {
+            try
+            {
+                if (!Directory.Exists(root) || IsLink(root)) continue;
+                foreach (string slot in Directory.EnumerateDirectories(root))
+                {
+                    if (--budget < 0) return alias;
+                    string name = Path.GetFileName(slot);
+                    if (name.Length != 4 || !uint.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture,
+                            out uint id) || id == 0) continue;
+                    try { ImportSlot(slot, name, id); }
+                    catch (Exception error) when (IsFileError(error) || error is InvalidDataException or FormatException)
+                    {
+                        Console.Error.WriteLine($"[N2] Cannot import save {name}: {error.Message}");
+                    }
+                }
+            }
+            catch (Exception error) when (IsFileError(error))
+            {
+                Console.Error.WriteLine($"[N2] Cannot inspect local saves: {error.Message}");
+            }
+        }
+        return alias;
+
+        void ImportSlot(string slot, string name, uint id)
+        {
+            string target = Path.Combine(destination, name);
+            string file = name + ".sav";
+            if (IsLink(slot) || (Directory.Exists(target) && IsLink(target))
+                || File.Exists(Path.Combine(target, file))) return;
+
+            // Accept one repeated slot name from an extracted download, never a recursive search.
+            string source = File.Exists(Path.Combine(slot, file)) ? slot : Path.Combine(slot, name);
+            if (!Directory.Exists(source) || IsLink(source)) return;
+            string checkpoint = Path.Combine(source, file);
+            var info = new FileInfo(checkpoint);
+            if (!info.Exists || IsLink(checkpoint) || info.Length > MaximumFileLength || info.Length > remaining) return;
+            string marker = Path.Combine(writable, ".imported-n2-" + Identity(checkpoint,
+                $"{destination}/{info.Length}/{info.LastWriteTimeUtc.Ticks}"));
+            if (File.Exists(marker)) return;
+            remaining -= info.Length;
+            var storage = new SaveSlotStorage(Path.GetDirectoryName(source)!, product, profile, localizedProduct: alias);
+            _ = storage.Read(id); // Verify identity, profile, slot number and checksum before copying.
+
+            Directory.CreateDirectory(target);
+            foreach (string metadata in Directory.EnumerateFiles(source, "*.npf"))
+            {
+                if (--budget < 0) return;
+                string output = Path.Combine(target, Path.GetFileName(metadata));
+                if (IsLink(metadata) || File.Exists(output)) continue;
+                long size = new FileInfo(metadata).Length;
+                if (size > MaximumFileLength || size > remaining) return;
+                remaining -= size;
+                CopyWithoutReplacing(metadata, output);
+            }
+            // Publish the checkpoint last. Keep the source and remember deletions on later launches.
+            CopyWithoutReplacing(checkpoint, Path.Combine(target, file));
+            using var completed = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+        }
     }
 
     private static bool CanWrite(string directory)

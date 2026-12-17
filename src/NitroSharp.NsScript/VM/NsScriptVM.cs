@@ -345,7 +345,7 @@ public sealed class NsScriptVM
         WriteSaveValue(writer, ConstantValue.BezierCurve(new CompositeBezier(_bezierSegmentStack.ToImmutableArray())));
     }
 
-    public NsScriptThreadState ReadThreadState(BinaryReader reader)
+    public NsScriptThreadState ReadThreadState(BinaryReader reader, SaveDialoguePositions? dialogue = null)
     {
         int version = reader.ReadInt32();
         if (version is not (1 or 2 or 3)) throw new InvalidDataException("Unsupported VM thread save version.");
@@ -360,6 +360,7 @@ public sealed class NsScriptVM
         for (int i = 0; i < frames; i++)
         {
             NsxModule module = ReadSaveModule(reader, out bool source);
+            DialogueSaveLayout? dialogueLayout = null;
             byte[]? savedHash = version == 3 ? reader.ReadBytes(NsxConstants.SaveLayoutHashSize) : null;
             if (savedHash is null || !savedHash.AsSpan().SequenceEqual(GetSaveLayoutHash(module)))
             {
@@ -372,7 +373,14 @@ public sealed class NsScriptVM
                     module = layout.Previous;
                 }
                 else if (savedHash is not null)
-                    throw new InvalidDataException($"The saved bytecode layout for '{module.Name}' has changed.");
+                {
+                    dialogue ??= new SaveDialoguePositions();
+                    if (source && !dialogue.Layouts.TryGetValue(module, out dialogueLayout))
+                        dialogueLayout = _moduleLocator.GetDialogueSaveLayout(module, GlobalsLookup, savedHash);
+                    if (dialogueLayout is null || !savedHash.AsSpan().SequenceEqual(dialogueLayout.Previous.SaveLayoutHash))
+                        throw new InvalidDataException($"The saved bytecode layout for '{module.Name}' has changed.");
+                    dialogue.Layouts[module] = dialogueLayout;
+                }
             }
             ushort subroutine = reader.ReadUInt16();
             Subroutine routine;
@@ -380,6 +388,11 @@ public sealed class NsScriptVM
             catch (IndexOutOfRangeException exception) { throw new InvalidDataException("Invalid saved subroutine.", exception); }
             int pc = reader.ReadInt32();
             int? end = reader.ReadBoolean() ? reader.ReadInt32() : null;
+            if (dialogueLayout is not null)
+            {
+                pc = dialogueLayout.MapPosition(subroutine, pc);
+                if (end is { } limitPosition) end = dialogueLayout.MapPosition(subroutine, limitPosition);
+            }
             bool hasCallScope = reader.ReadBoolean();
             if (resolveCaller)
             {

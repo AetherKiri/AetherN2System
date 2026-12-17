@@ -37,6 +37,9 @@ public abstract class NsxModuleLocator
         string name, GlobalsLookupTable globals, IReadOnlyDictionary<string, NsxModule> loadedModules,
         string[]? callerScopes = null) => null;
 
+    internal virtual DialogueSaveLayout? GetDialogueSaveLayout(NsxModule current, GlobalsLookupTable globals,
+        byte[] savedHash) => null;
+
     internal virtual MediaSaveLayout? GetMediaSaveLayout(NsxModule current, GlobalsLookupTable globals) => null;
 
     /// <param name="name">Name without extension.</param>
@@ -72,7 +75,8 @@ public sealed class FileSystemNsxModuleLocator(string bytecodeDirectory, string 
     }
 
     private CompiledModuleSet? CompileModules(string name, GlobalsLookupTable globals,
-        IReadOnlyDictionary<string, NsxModule>? loadedModules, string[]? callerScopes, Compilation? forSave)
+        IReadOnlyDictionary<string, NsxModule>? loadedModules, string[]? callerScopes, Compilation? forSave,
+        Action<SourceFileSymbol>? recordSource = null)
     {
         if (forSave is null && File.Exists(Path.Combine(bytecodeDirectory, name) + ".nsx"))
         {
@@ -88,6 +92,7 @@ public sealed class FileSystemNsxModuleLocator(string bytecodeDirectory, string 
                 fallback = compilation.GetSourceModule(callerScopes[i] + ".nss", fallback);
         }
         SourceModuleSymbol root = compilation.GetSourceModule(name + ".nss", fallback);
+        recordSource?.Invoke(root.RootSourceFile);
         var modules = new Dictionary<string, MemoryStream>();
         using var globalBytes = new MemoryStream();
         _ = compilation.EmitIncremental(root, createOutput, globalBytes, globals);
@@ -108,6 +113,30 @@ public sealed class FileSystemNsxModuleLocator(string bytecodeDirectory, string 
             var bytes = new MemoryStream();
             modules.Add(module, bytes);
             return bytes;
+        }
+    }
+
+    internal override DialogueSaveLayout? GetDialogueSaveLayout(NsxModule current, GlobalsLookupTable globals,
+        byte[] savedHash)
+    {
+        // Only migrate a known compiler change. Verify BOTH layouts against the
+        // very same source, encoding and caller scopes before using any old PC.
+        NsxModule previous = Build(true, out var before);
+        if (!savedHash.AsSpan().SequenceEqual(previous.SaveLayoutHash)) return null;
+        NsxModule compiled = Build(false, out var after);
+        if (current.SaveLayoutHash is null || !current.SaveLayoutHash.AsSpan().SequenceEqual(compiled.SaveLayoutHash))
+            return null;
+        return new DialogueSaveLayout(previous, current, before, after);
+
+        NsxModule Build(bool legacy, out int[][][] ends)
+        {
+            var compiler = new Compilation(_sourceResolver, sourceEncoding, decodingOptions)
+                { LegacyDialogueBreaks = legacy };
+            int[][][] positions = [];
+            var set = CompileModules(current.Name, globals, null, current.SourceScopes, compiler,
+                file => positions = DialogueSaveLayout.PartEnds(file))!;
+            ends = positions;
+            return NsxModule.LoadModule(new MemoryStream(set.Modules[current.Name]), current.Name);
         }
     }
 

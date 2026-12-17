@@ -129,6 +129,7 @@ namespace NitroSharp.Saving
             if (count is <= 0 or > 100_000) throw new InvalidDataException("The saved scene is empty.");
             var entities = new List<Entity>(count);
             var resolve = new List<Action<IReadOnlyList<Entity>>>();
+            var dialogue = new SaveDialoguePositions();
             Process? process = null;
             try
             {
@@ -190,14 +191,14 @@ namespace NitroSharp.Saving
 
                     Thread ReadThread()
                     {
-                        Thread thread = Thread.ReadSave(name, parent!, reader, ctx.VM, ctx.Clock.Elapsed, out var references);
+                        Thread thread = Thread.ReadSave(name, parent!, reader, ctx.VM, ctx.Clock.Elapsed, dialogue, out var references);
                         resolve.Add(references);
                         return thread;
                     }
                     DialoguePage ReadPage()
                     {
                         int owner = extended ? reader.ReadInt32() : -1;
-                        var page = DialoguePage.ReadPageSave(name, parent!, priority, reader, ctx, resolve, hasRetirement);
+                        var page = DialoguePage.ReadPageSave(name, parent!, priority, reader, ctx, resolve, hasRetirement, dialogue);
                         if (owner >= 0) resolve.Add(list => page.ScriptScope = SaveIO.EntityAt(list, owner));
                         return page;
                     }
@@ -818,8 +819,39 @@ namespace NitroSharp.Graphics
                 }
             }
         }
+        // Older saves can contain several speakers' text clipped into one box.
+        // At a completed page break only the last page should be visible. Reflow
+        // its text without running inline code, voice, or backlog actions again.
+        private void RestoreLastDialoguePage(GameContext ctx)
+        {
+            var parts = _block.Parts;
+            int end = _partIndex - 1;
+            if (end <= 0 || parts[end] is not CompiledDialogueBlockPart.BlankLine) return;
+            int start = end;
+            while (start > 0 && parts[start - 1] is not CompiledDialogueBlockPart.BlankLine) start--;
+            if (start == 0) return;
+            bool cleared = false;
+            for (int i = start; i < end; i++)
+            {
+                if (parts[i] is not CompiledDialogueBlockPart.Markup markup) continue;
+                foreach (var segment in Dialogue.Parse(markup.GetText(_token.Module), Process.FontSettings).Segments)
+                {
+                    if (segment is not TextSegment text) continue;
+                    if (!cleared)
+                    {
+                        _layout.Clear();
+                        _textAnimation = null;
+                        cleared = true;
+                    }
+                    _layout.Append(ctx.GlyphRasterizer, text.TextRuns.AsSpan());
+                }
+            }
+            if (cleared) _charactersSinceInput = _layout.Glyphs.Length;
+        }
+
         internal static DialoguePage ReadPageSave(EntityName name, Entity parent, int priority,
-            BinaryReader r, GameContext ctx, List<Action<IReadOnlyList<Entity>>> resolve, bool hasQuotedArguments)
+            BinaryReader r, GameContext ctx, List<Action<IReadOnlyList<Entity>>> resolve, bool hasQuotedArguments,
+            SaveDialoguePositions dialogue)
         {
             string box = r.ReadString(), block = r.ReadString(); NsxModule module = ctx.VM.ReadSaveModule(r);
             var token = new DialogueBlockToken(box, block, module, r.ReadInt32(), r.ReadInt32())
@@ -829,8 +861,16 @@ namespace NitroSharp.Graphics
             float fontScale = ctx.Profile.DialogueFontScale;
             var page = new DialoguePage(name, parent, priority, token, width, height, lineSpacing, fontScale);
             page._verticalGlyphs = r.ReadBoolean();
-            page._partIndex = r.ReadInt32();
-            if (page._partIndex < 0 || page._partIndex > page._block.Parts.Length) throw new InvalidDataException("Invalid dialogue position.");
+            int part = r.ReadInt32();
+            // A page may precede its owning script thread in the entity table.
+            resolve.Add(_ =>
+            {
+                page._partIndex = dialogue.Restore(token, part);
+                if ((uint)page._partIndex > page._block.Parts.Length) throw new InvalidDataException("Invalid dialogue position.");
+                if (page._partIndex != part && page._waitingForInput && page._clearBeforeMarkup
+                    && !page.IsRevealing && page._segments.Count == 0)
+                    page.RestoreLastDialoguePage(ctx);
+            });
             page._waitingForInput = r.ReadBoolean(); page._unreadText = r.ReadBoolean(); page._clearBeforeMarkup = r.ReadBoolean();
             page._disableTextAnimation = r.ReadBoolean(); page._entered = r.ReadBoolean(); page._destroyWhenIdle = r.ReadBoolean();
             page.IsIdle = r.ReadBoolean(); page._charactersSinceInput = r.ReadInt32(); page._waitElapsed = r.ReadSingle();

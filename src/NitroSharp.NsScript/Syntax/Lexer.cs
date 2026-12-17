@@ -27,6 +27,10 @@ namespace NitroSharp.NsScript.Syntax
         private const string PRE_StartTag = "<pre>";
         private const string PRE_EndTag = "</pre>";
 
+        // Used only to verify and relocate checkpoints written by the pre-fix compiler.
+        internal bool LegacyDialogueBreaks { get; init; }
+        private bool IsPageBreak(int lines) => lines == 2 || (!LegacyDialogueBreaks && lines > 2);
+
         private readonly LexingMode _initialMode;
         private readonly Stack<LexingMode> _lexingModeStack = new();
         private readonly DiagnosticBuilder _diagnostics;
@@ -439,7 +443,7 @@ namespace NitroSharp.NsScript.Syntax
                 case '\n':
                     int newlineSequenceLength = ScanEndOfLineSequence();
                     // A run of one or more empty lines is a single dialogue page break.
-                    if (newlineSequenceLength >= 2)
+                    if (IsPageBreak(newlineSequenceLength))
                     {
                         token.TextSpan = CurrentLexemeSpan;
                         token.Kind = SyntaxTokenKind.MarkupBlankLine;
@@ -730,7 +734,7 @@ namespace NitroSharp.NsScript.Syntax
                 int newlineSequenceLength = ScanEndOfLineSequence();
                 switch (newlineSequenceLength)
                 {
-                    case >= 2:
+                    case int lines when IsPageBreak(lines):
                         SetPosition(pos);
                         goto exit;
                     case 0:
@@ -871,7 +875,7 @@ namespace NitroSharp.NsScript.Syntax
             StartScanning();
             int pos = Position;
             int newlineSeqLen = ScanEndOfLineSequence();
-            if (newlineSeqLen >= 2)
+            if (IsPageBreak(newlineSeqLen))
             {
                 SetPosition(pos);
             }
