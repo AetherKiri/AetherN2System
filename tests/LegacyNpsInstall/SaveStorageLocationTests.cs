@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using AetherN2System;
+using NitroSharp.Saving;
 using Xunit;
 
 namespace NitroSharp.Tests;
@@ -129,6 +130,72 @@ public sealed class SaveStorageLocationTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(selected, "0002")));
         Assert.False(File.Exists(Path.Combine(selected, "0001", "0001.sav")));
         Assert.Equal("outside", File.ReadAllText(Path.Combine(outside, "0002.sav")));
+    }
+
+    [Theory]
+    [InlineData("装甲恶鬼村正", "装甲悪鬼村正")]
+    [InlineData("装甲悪鬼村正", "装甲恶鬼村正")]
+    public void LocalizedInstallFindsOriginalAndUnpackedSlotsWithoutReplacingCurrentSaves(string product, string old)
+    {
+        string current = SaveStorageLocation.Select(Game, Writable, product, "Default");
+        string root = Path.Combine(Game, "savedata");
+        string engine = Path.Combine(root, "AetherN2System");
+        string alternate = Path.Combine(engine, SaveStorageLocation.Identity(old, "Default"));
+        var oldStorage = new SaveSlotStorage(alternate, old, "Default");
+        oldStorage.Write(61, [61]);
+        oldStorage.Write(1, [9]);
+        Write(alternate, "0001/date.npf", "old");
+        new SaveSlotStorage(current, product, "Default").Write(1, [1]);
+        new SaveSlotStorage(current, "archive-name", "Default").Write(9998, [8]);
+        new SaveSlotStorage(root, old, "Default").Write(76, [76]);
+        new SaveSlotStorage(Path.Combine(root, "0077"), old, "Default").Write(77, [77]);
+        Write(root, "0077/0077/cmt.npf", "choice");
+        Write(root, "0077/0077/unrelated.bin", "skip");
+
+        string? alias = SaveStorageLocation.ImportLocalizedSlots(Game, Writable, current, product, "Default");
+        Assert.Equal(old, alias);
+        var storage = new SaveSlotStorage(current, product, "Default", "archive-name", alias);
+        Assert.Equal(new byte[] { 1 }, storage.Read(1));
+        Assert.False(File.Exists(Path.Combine(current, "0001/date.npf")));
+        Assert.Equal(new byte[] { 8 }, storage.Read(9998));
+        Assert.Equal(new byte[] { 61 }, storage.Read(61));
+        Assert.Equal(new byte[] { 76 }, storage.Read(76));
+        Assert.Equal(new byte[] { 77 }, storage.Read(77));
+        Assert.Equal("choice", File.ReadAllText(Path.Combine(current, "0077/cmt.npf")));
+        Assert.False(File.Exists(Path.Combine(current, "0077/unrelated.bin")));
+        storage.Write(61, [2]);
+        Assert.Equal(new byte[] { 2 }, new SaveSlotStorage(current, product, "Default").Read(61));
+        Assert.Equal(new byte[] { 61 }, oldStorage.Read(61));
+        storage.Delete(77);
+        SaveStorageLocation.ImportLocalizedSlots(Game, Writable, current, product, "Default");
+        Assert.False(storage.Exists(77));
+        Assert.True(File.Exists(Path.Combine(root, "0077/0077/0077.sav")));
+    }
+
+    [Fact]
+    public void UnpackedSlotsMustMatchTheProductProfileAndChecksum()
+    {
+        const string product = "装甲恶鬼村正", old = "装甲悪鬼村正";
+        string current = SaveStorageLocation.Select(Game, Writable, product, "Default");
+        string root = Path.Combine(Game, "savedata");
+        new SaveSlotStorage(root, "other", "Default").Write(1, [1]);
+        new SaveSlotStorage(root, old, "other").Write(2, [2]);
+        var incoming = new SaveSlotStorage(root, old, "Default");
+        incoming.Write(3, [3]);
+        string file = Path.Combine(root, "0003/0003.sav");
+        byte[] bytes = File.ReadAllBytes(file);
+        bytes[^1] ^= 1;
+        File.WriteAllBytes(file, bytes);
+        Write(root, "0003/thum.npf", "not a valid slot");
+        var outside = new SaveSlotStorage(_root, old, "Default");
+        outside.Write(4, [4]);
+        Directory.CreateSymbolicLink(Path.Combine(root, "0004"), outside.SlotDirectory(4));
+        incoming.Write(5, [5]);
+        Assert.Null(SaveStorageLocation.ImportLocalizedSlots(Game, Writable, current, "other", "Default"));
+        Assert.Empty(Directory.GetDirectories(current));
+        string? alias = SaveStorageLocation.ImportLocalizedSlots(Game, Writable, current, product, "Default");
+        Assert.Equal(new[] { Path.Combine(current, "0005") }, Directory.GetDirectories(current));
+        Assert.Equal(new byte[] { 5 }, new SaveSlotStorage(current, product, "Default", localizedProduct: alias).Read(5));
     }
 
     private static void Write(string root, string relative, string value)

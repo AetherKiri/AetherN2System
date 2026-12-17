@@ -456,6 +456,7 @@ public readonly struct CompiledDialogueBlock
 {
     internal CompiledDialogueBlock(ref BufferReader reader, int subroutineStart)
     {
+        Position = subroutineStart + reader.Position;
         int partCount = reader.ReadByte();
         var parts = ImmutableArray.CreateBuilder<CompiledDialogueBlockPart>(partCount);
         for (int i = 0; i < partCount; i++)
@@ -466,6 +467,7 @@ public readonly struct CompiledDialogueBlock
         Parts = parts.ToImmutable();
     }
 
+    internal int Position { get; }
     public ImmutableArray<CompiledDialogueBlockPart> Parts { get; }
 }
 

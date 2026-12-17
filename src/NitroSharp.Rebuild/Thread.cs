@@ -302,11 +302,11 @@ internal sealed class Thread : Entity, IVmThread
     }
 
     internal static Thread ReadSave(EntityName name, Entity? parent, BinaryReader reader, NsScriptVM vm,
-        TimeSpan now, out Action<IReadOnlyList<Entity>> resolveReferences)
+        TimeSpan now, SaveDialoguePositions dialogue, out Action<IReadOnlyList<Entity>> resolveReferences)
     {
         if (reader.ReadInt32() != 1) throw new InvalidDataException("Unsupported thread save version.");
         bool main = reader.ReadBoolean();
-        var thread = new Thread(name, parent, vm.ReadThreadState(reader), main)
+        var thread = new Thread(name, parent, vm.ReadThreadState(reader, dialogue), main)
         {
             _isPaused = reader.ReadBoolean(),
             _nextCallScope = ReadCount(reader, 1_000_000)

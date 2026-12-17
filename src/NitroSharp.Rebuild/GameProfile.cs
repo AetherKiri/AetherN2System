@@ -41,6 +41,7 @@ public sealed class GameProfile
     internal string? WritableDirectory { get; set; }
     internal string? SaveDataDirectory { get; set; }
     internal string? ImportedSaveProduct { get; set; }
+    internal string? LocalizedSaveProduct { get; set; }
     internal bool TranslatedLegacyNps { get; set; }
 
     public static GameProfile Read(Stream stream)

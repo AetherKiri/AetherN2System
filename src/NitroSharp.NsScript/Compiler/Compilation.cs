@@ -13,6 +13,7 @@ namespace NitroSharp.NsScript.Compiler;
 
 public class Compilation
 {
+    internal bool LegacyDialogueBreaks { get; init; }
     internal bool LegacyMediaCalls { get; init; }
     internal Action<string, int, int>? RecordMediaCall { get; init; }
     private readonly Encoding? _sourceTextEncoding;
@@ -230,7 +231,7 @@ public class Compilation
         }
 
         SourceText sourceText = SourceReferenceResolver.ReadText(resolvedPath, _sourceTextEncoding, _decodingOptions);
-        syntaxTree = SyntaxTree.ParseText(sourceText);
+        syntaxTree = SyntaxTree.ParseText(sourceText, LegacyDialogueBreaks);
         _syntaxTrees[resolvedPath] = syntaxTree;
         return syntaxTree;
     }
