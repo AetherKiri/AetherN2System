@@ -43,6 +43,19 @@ internal sealed class GameContext : IDisposable
     internal required AudioContext AudioContext { get; init; }
     internal required InputContext InputContext { get; init; }
     internal required NsScriptVM VM { get; init; }
+
+    internal string? ResolveMarkupValue(string reference)
+    {
+        bool flag = reference.StartsWith('#');
+        string name = flag || reference.StartsWith('$') ? reference[1..] : reference;
+        ConstantValue value = flag ? VM.GetHostFlag(name) : VM.GetHostVariable(name);
+        if (!flag && value.Type is (BuiltInType.Null or BuiltInType.Uninitialized)
+            && Profile.DialogueVariableAliases?.TryGetValue(name, out string? alias) == true)
+            value = VM.GetHostVariable(alias);
+        return value.Type is BuiltInType.Null or BuiltInType.Uninitialized or BuiltInType.BezierCurve
+            ? null : value.ConvertToString();
+    }
+
     private Builtins? _builtins;
     private GameSaveManager? _saves;
     internal GameSaveManager Saves => _saves ??= new GameSaveManager(this);

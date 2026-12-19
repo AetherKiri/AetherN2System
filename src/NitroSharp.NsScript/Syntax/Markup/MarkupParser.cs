@@ -6,7 +6,7 @@ using NitroSharp.Common;
 
 namespace NitroSharp.NsScript.Syntax.Markup
 {
-    internal sealed class MarkupParser(string sourceText) : TextScanner(sourceText)
+    internal sealed class MarkupParser(string sourceText, Func<string, string?>? resolveValue) : TextScanner(sourceText)
     {
         public MarkupContent Parse()
         {
@@ -78,6 +78,12 @@ namespace NitroSharp.NsScript.Syntax.Markup
                 case "PRE":
                     node = ParsePreformattedText();
                     break;
+                case "VALUE":
+                case "value":
+                    // Substitutions are literal text, even when the value contains tags.
+                    return startTag.Attributes.Get("name") is { Length: > 0 } name
+                        && resolveValue?.Invoke(name) is { Length: > 0 } text
+                        ? new MarkupText(text) : null;
                 case "voice":
                 case "VOICE":
                     node = ParseVoiceElement(startTag);

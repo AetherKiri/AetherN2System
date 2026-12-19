@@ -465,7 +465,7 @@ internal sealed partial class Builtins : BuiltInFunctions
                     font = font with { DefaultOutlineColor = null };
                 }
             }
-            _world.AddEntity(new TextBlock(name, parent, priority, markup, _ctx.RenderContext.Text,
+            _world.AddEntity(new TextBlock(name, parent, priority, markup, _ctx,
                 new DesignSizeU(maxWidth, maxHeight), font, margin))
                 .WithPosition(_ctx.RenderContext, x, y);
         }

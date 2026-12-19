@@ -206,7 +206,7 @@ internal sealed partial class DialoguePage : RenderItem
                     }
                     string dialogueMarkup = markup.GetText(_token.Module);
                     ctx.VM.SystemVariables.LastText = ConstantValue.String(dialogueMarkup);
-                    Dialogue dialogue = Dialogue.Parse(dialogueMarkup, Process.FontSettings);
+                    Dialogue dialogue = Dialogue.Parse(dialogueMarkup, Process.FontSettings, ctx.ResolveMarkupValue);
                     foreach (DialogueSegment segment in dialogue.Segments)
                     {
                         _segments.Enqueue(segment);

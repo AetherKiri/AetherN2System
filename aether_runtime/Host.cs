@@ -202,6 +202,10 @@ internal static unsafe class Exports
         using MemoryStream stream = new(builder.Bytes());
         GameProfile profile = GameProfile.Read(stream);
         profile.TranslatedLegacyNps = translatedLegacyNps;
+        // The Chinese script translates the clock's VALUE reference but keeps
+        // the Japanese assignment. Leave script hashes and save indices intact.
+        if (profile.NpaScheme == "muramasa" && FindFile(root, "Muramasa_chs.exe") is not null)
+            profile.DialogueVariableAliases = new Dictionary<string, string> { ["mc02_时间"] = "mc02_時間" };
         string startup = Path.Combine(
             profile.ContentRoot,
             profile.ScriptRoot,
