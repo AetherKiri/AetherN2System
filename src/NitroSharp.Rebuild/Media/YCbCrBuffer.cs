@@ -1,8 +1,7 @@
 ﻿using System;
-using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
 using FFmpeg.AutoGen;
-using Microsoft.VisualStudio.Threading;
 using NitroSharp.Graphics;
 using Veldrid;
 
@@ -59,13 +58,8 @@ internal readonly ref struct YCbCrFrame(
 
 internal readonly struct YCbCrBufferWriter(YCbCrBufferInternal buffer)
 {
-    public ValueTask WriteFrameAsync(AVFrame frame, int serial, double timestamp, double duration)
-        => buffer.WriteFrameAsync(frame, serial, timestamp, duration);
-
-    public void Clear()
-    {
-        buffer.Clear();
-    }
+    public ValueTask WriteFrameAsync(AVFrame frame, int serial, double timestamp, double duration, CancellationToken cancellation)
+        => buffer.WriteFrameAsync(frame, serial, timestamp, duration, cancellation);
 }
 
 internal readonly struct YCbCrBufferReader(YCbCrBufferInternal buffer)
@@ -84,11 +78,9 @@ internal readonly struct YCbCrBufferReader(YCbCrBufferInternal buffer)
 internal interface YCbCrBufferInternal
 {
     YCbCrTextures GetTextures();
-    ValueTask WriteFrameAsync(AVFrame frame, int serial, double timestamp, double duration);
-    bool TryWriteFrame(in AVFrame frame, int serial, double timestamp, double duration);
+    ValueTask WriteFrameAsync(AVFrame frame, int serial, double timestamp, double duration, CancellationToken cancellation);
     bool PeekFrame(out YCbCrFrame frame);
     void TakeFrame();
-    void Clear();
 }
 
 internal readonly struct YCbCrTextures : IDisposable
@@ -147,9 +139,10 @@ internal sealed class YCbCrBuffer : YCbCrBufferInternal, IDisposable
     private readonly VideoFrameInfo[] _frameInfo = new VideoFrameInfo[BufferSize];
 
     private int _head;
-    private int _tail;
-
-    private readonly AsyncManualResetEvent _slotAvailable;
+    private volatile int _tail;
+    // One slot stays empty to distinguish full from empty. Cancelling a blocked
+    // producer must not reset the indices while the GPU still owns a frame.
+    private readonly SemaphoreSlim _freeSlots = new(BufferSize - 1, BufferSize - 1);
 
     public YCbCrBuffer(GraphicsDevice graphicsDevice, uint width, uint height)
     {
@@ -159,7 +152,6 @@ internal sealed class YCbCrBuffer : YCbCrBufferInternal, IDisposable
         _textures = new YCbCrTextures(_gd.ResourceFactory, width, height, BufferSize);
         Writer = new YCbCrBufferWriter(this);
         Reader = new YCbCrBufferReader(this);
-        _slotAvailable = new AsyncManualResetEvent(true, allowInliningAwaiters: true);
     }
 
     public YCbCrBufferWriter Writer { get; }
@@ -167,51 +159,25 @@ internal sealed class YCbCrBuffer : YCbCrBufferInternal, IDisposable
 
     YCbCrTextures YCbCrBufferInternal.GetTextures() => _textures;
 
-    void YCbCrBufferInternal.Clear()
-    {
-        _tail = 0;
-        _head = 0;
-        _slotAvailable.Set();
-    }
-
     async ValueTask YCbCrBufferInternal.WriteFrameAsync(
-        AVFrame frame, int serial,
-        double timestamp, double duration)
+        AVFrame frame, int serial, double timestamp, double duration, CancellationToken cancellation)
     {
-        while (!((YCbCrBufferInternal)this).TryWriteFrame(frame, serial, timestamp, duration))
-        {
-            await _slotAvailable.WaitAsync();
-        }
-    }
-
-    bool YCbCrBufferInternal.TryWriteFrame(
-        in AVFrame frame, int serial,
-        double timestamp, double duration)
-    {
+        await _freeSlots.WaitAsync(cancellation).ConfigureAwait(false);
         int tail = _tail;
-        int nextTail = (tail + 1) % BufferSize;
-        if (nextTail != _head)
-        {
-            uint index = (uint)tail;
-            MappedResource luma = _gd.Map(_textures.LumaStaging, MapMode.Write, index);
-            MappedResource cb = _gd.Map(_textures.ChromaStaging, MapMode.Write, index * 2);
-            MappedResource cr = _gd.Map(_textures.ChromaStaging, MapMode.Write, index * 2 + 1);
-            CopyPlane(frame, plane: 0, (uint)frame.width, (uint)frame.height, luma);
-            CopyPlane(frame, plane: 1, (uint)frame.width / 2, (uint)frame.height / 2, cb);
-            CopyPlane(frame, plane: 2, (uint)frame.width / 2, (uint)frame.height / 2, cr);
-            _gd.Unmap(_textures.LumaStaging, index);
-            _gd.Unmap(_textures.ChromaStaging, index * 2);
-            _gd.Unmap(_textures.ChromaStaging, index * 2 + 1);
+        uint index = (uint)tail;
+        MappedResource luma = _gd.Map(_textures.LumaStaging, MapMode.Write, index);
+        MappedResource cb = _gd.Map(_textures.ChromaStaging, MapMode.Write, index * 2);
+        MappedResource cr = _gd.Map(_textures.ChromaStaging, MapMode.Write, index * 2 + 1);
+        CopyPlane(frame, plane: 0, (uint)frame.width, (uint)frame.height, luma);
+        CopyPlane(frame, plane: 1, (uint)frame.width / 2, (uint)frame.height / 2, cb);
+        CopyPlane(frame, plane: 2, (uint)frame.width / 2, (uint)frame.height / 2, cr);
+        _gd.Unmap(_textures.LumaStaging, index);
+        _gd.Unmap(_textures.ChromaStaging, index * 2);
+        _gd.Unmap(_textures.ChromaStaging, index * 2 + 1);
 
-            _frameInfo[index] = new VideoFrameInfo(serial, timestamp, duration);
+        _frameInfo[index] = new VideoFrameInfo(serial, timestamp, duration);
 
-            _tail = nextTail;
-            Debug.Assert(nextTail != _head);
-            return true;
-        }
-
-        _slotAvailable.Reset();
-        return false;
+        _tail = Inc(tail);
     }
 
     bool YCbCrBufferInternal.PeekFrame(out YCbCrFrame frame)
@@ -241,7 +207,7 @@ internal sealed class YCbCrBuffer : YCbCrBufferInternal, IDisposable
         }
 
         _head = Inc(head);
-        _slotAvailable.Set();
+        _freeSlots.Release();
 
         static void empty()
         {
@@ -271,6 +237,7 @@ internal sealed class YCbCrBuffer : YCbCrBufferInternal, IDisposable
 
     public void Dispose()
     {
+        _freeSlots.Dispose();
         _textures.Dispose();
     }
 }

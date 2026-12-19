@@ -13,16 +13,18 @@ using NitroSharp.NsScript.Primitives;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 
-if (args.Length != 3)
-    throw new ArgumentException("Expected native library directory, generated MPEG, and silent MPEG.");
+if (args.Length != 4)
+    throw new ArgumentException("Expected native library directory, generated MPEG, silent MPEG and damaged MPEG.");
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 Game.InitializeHostLogging();
-NativeDependencies.Initialize();
 string native = Path.GetFullPath(args[0]);
+string output = Path.Combine(Path.GetTempPath(), "aether-video-smoke-" + Guid.NewGuid().ToString("N"));
+string writable = Path.Combine(output, "writable");
+Directory.CreateDirectory(writable);
+NativeDependencies.Initialize(writable);
 typeof(NativeDependencies).GetProperty("DirectoryPath")!.SetValue(null, native);
 GameContext.HostAssetsDirectory = native;
 
-string output = Path.Combine(Path.GetTempPath(), "aether-video-smoke-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(Path.Combine(output, "nss"));
 File.WriteAllText(Path.Combine(output, "nss", "boot.nss"), "chapter main { WaitKey(); } function noop() { } function reset_probe() { $probe_keep=7; Reset(); $probe_wrong=1; }", Encoding.UTF8);
 File.WriteAllText(Path.Combine(output, "aether-n2system.json"), """
@@ -30,8 +32,7 @@ File.WriteAllText(Path.Combine(output, "aether-n2system.json"), """
     """);
 File.Copy(args[1], Path.Combine(output, "generated.mpg"));
 File.Copy(args[2], Path.Combine(output, "silent.mpg"));
-string writable = Path.Combine(output, "writable");
-Directory.CreateDirectory(writable);
+File.Copy(args[3], Path.Combine(output, "DamagedAudio.mpg"));
 var profile = (GameProfile)typeof(Exports).GetMethod("ReadProfile", BindingFlags.Static | BindingFlags.NonPublic)!
     .Invoke(null, new object[] { output, writable })!;
 profile.WritableDirectory = writable;
@@ -44,6 +45,12 @@ ctx.World.MainProcess.MainThread.Request(NsEntityAction.Stop);
 Step();
 
 Run("generated", 30);
+Run("DamagedAudio", 30);
+if (!ctx.Content.Contains("SILENT.mpg")) throw new Exception("Lost lowercase movie fallback.");
+ctx.Builtins.MoviePlay("missing.mpg", false);
+File.WriteAllBytes(Path.Combine(output, "invalid.mpg"), [1, 2, 3, 4]);
+ctx.Builtins.MoviePlay("invalid.mpg", false);
+Step();
 Interaction(false);
 Interaction(true);
 AudioWait();
@@ -56,7 +63,8 @@ Console.WriteLine("Video smoke passed; screenshots: " + output);
 Video CreateVideo(string name, string source = "generated", bool loop = false)
 {
     var video = new Video(EntityName.Parse(name), ctx.World.MainProcess.MainThread, 11000,
-        File.OpenRead(Path.Combine(output, source + ".mpg")), ctx.RenderContext.GraphicsDevice,
+        ctx.Content.TryOpenStream(source + ".mpg") ?? throw new FileNotFoundException(source),
+        ctx.RenderContext.GraphicsDevice,
         ctx.AudioContext, loop, false);
     video.WithPosition(ctx.RenderContext,
         NsCoordinate.FromValue(ConstantValue.BuiltInConstant(BuiltInConstant.Center)),
@@ -82,7 +90,7 @@ void Run(string label, int expectedFrames)
 {
     Video video = CreateVideo("probe-" + label, label);
     int duration = ctx.Builtins.GetMediaDuration(EntityQuery.Parse("probe-" + label));
-    int expectedDuration = label == "generated" ? 1200 : 440;
+    int expectedDuration = label == "silent" ? 440 : 1200;
     if (Math.Abs(duration - expectedDuration) > 200)
         throw new Exception($"Incorrect video duration for {label}: {duration} ms.");
     var timer = Stopwatch.StartNew();

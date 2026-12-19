@@ -195,6 +195,11 @@ internal sealed partial class AudioEntity : Entity
 
     public override void Update(GameContext ctx)
     {
+        if (_stream?.PlaybackError is { } error)
+        {
+            ctx.RootLog.Warn($"Audio playback failed for '{SourcePath}': {error.Message}");
+            Stop();
+        }
         UpdateSystemGain(ctx.VM);
         AdvanceVolume(ctx.DeltaTime);
         bool panChanged = _pan.Advance(ctx.DeltaTime);

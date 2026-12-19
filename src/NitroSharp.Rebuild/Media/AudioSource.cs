@@ -7,6 +7,7 @@ namespace NitroSharp.Media;
 internal abstract class AudioSource : IAsyncDisposable
 {
     public abstract bool IsPlaying { get; }
+    internal virtual Exception? PlaybackError => null;
     public abstract double SecondsElapsed { get; }
     public abstract float Volume { get; set; }
     public virtual float Pan { get; set; }

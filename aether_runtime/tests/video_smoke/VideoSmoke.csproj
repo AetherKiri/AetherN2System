@@ -5,5 +5,7 @@
     <Compile Include="../../Host.cs" Link="Host.cs" />
     <Compile Include="../../NativeDependencies.cs" Link="NativeDependencies.cs" />
     <Compile Include="../../LegacyNpsInstall.cs" Link="LegacyNpsInstall.cs" />
+    <Compile Include="../../SaveStorageLocation.cs" Link="SaveStorageLocation.cs" />
+    <Compile Include="../../MuramasaHorizontalPatch.cs" Link="MuramasaHorizontalPatch.cs" />
   </ItemGroup>
 </Project>

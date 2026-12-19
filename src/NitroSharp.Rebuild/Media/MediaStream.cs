@@ -47,7 +47,7 @@ namespace NitroSharp.Media
         // ReSharper disable once NotAccessedField.Local
         private readonly avio_alloc_context_seek _seekFunc;
 
-        private Task? _combinedTask;
+        private Task[] _workers = [];
         private Task? _disposeTask;
         private readonly object _lifetimeLock = new();
         private readonly CancellationTokenSource _cts = new();
@@ -72,17 +72,26 @@ namespace NitroSharp.Media
         private Clock _videoClock;
         private Clock _externalClock;
 
+        // One failed stage can leave another blocked on an empty/full queue. Waiting
+        // for WhenAll to report the error would keep WaitPlay blocked indefinitely.
+        public Exception? PlaybackError
+        {
+            get
+            {
+                foreach (Task worker in _workers)
+                    if (worker.IsFaulted) return worker.Exception!.GetBaseException();
+                return _audioSource?.PlaybackError;
+            }
+        }
+
         public bool IsPlaying
         {
             get
             {
-                if (_disposeTask is not null)
-                    return false;
-                if (_combinedTask is { IsFaulted: true })
-                    _combinedTask.GetAwaiter().GetResult();
-                return _combinedTask is { IsCompleted: false }
-                    || (_video is not null && !_videoEnded)
-                    || _audioSource is { IsPlaying: true };
+                if (_disposeTask is not null || PlaybackError is not null) return false;
+                foreach (Task worker in _workers)
+                    if (!worker.IsCompleted) return true;
+                return (_video is not null && !_videoEnded) || _audioSource is { IsPlaying: true };
             }
         }
 
@@ -300,7 +309,7 @@ namespace NitroSharp.Media
                     duration = Math.Max(duration, s->duration * s->time_base.ToDouble());
                     _videoResolution = new TextureSizeU((uint)s->codecpar->width, (uint)s->codecpar->height);
                     AVRational framerate = ffmpeg.av_guess_frame_rate(ctx, s, null);
-                    _videoFrameDuration = framerate.den > 0
+                    _videoFrameDuration = framerate.den > 0 && framerate.num > 0
                         ? new AVRational { num = framerate.den, den = framerate.num }.ToDouble()
                         : 0;
                     _maxFrameDuration =
@@ -403,7 +412,7 @@ namespace NitroSharp.Media
                 tasks.Add(Task.Run(() => ProcessVideo(_video, _videoBuffer.Writer)));
             }
 
-            _combinedTask = Task.WhenAll(tasks);
+            _workers = [.. tasks];
             _videoClock = new Clock(_video, _timer, _unpauseSignal);
             _externalClock = new Clock(null, _timer, _unpauseSignal);
             if (_savedPositionOffset > 0) _externalClock.Set(_savedPositionOffset, 0);
@@ -718,7 +727,7 @@ namespace NitroSharp.Media
                         ret = ffmpeg.avcodec_receive_frame(ctx.CodecCtx, ctx.Frame);
                     }
 
-                    if (ret == ErrorEAgain) { break; }
+                    if (ret == ErrorEAgain || ret == ffmpeg.AVERROR_INVALIDDATA) { break; }
                     if (ret == ffmpeg.AVERROR_EOF)
                     {
                         unsafe
@@ -780,7 +789,9 @@ namespace NitroSharp.Media
                             *ctx.Packet = packet.Value;
                             try
                             {
-                                CheckResult(ffmpeg.avcodec_send_packet(ctx.CodecCtx, ctx.Packet));
+                                // A damaged packet need not end the rest of the movie.
+                                int result = ffmpeg.avcodec_send_packet(ctx.CodecCtx, ctx.Packet);
+                                if (result != ffmpeg.AVERROR_INVALIDDATA) CheckResult(result);
                             }
                             finally
                             {
@@ -920,8 +931,11 @@ namespace NitroSharp.Media
                 {
                     timestamp = double.NaN;
                 }
-                await bufferWriter.WriteFrameAsync(frame.Value, frame.Serial, timestamp, _videoFrameDuration);
-                UnrefFrame(ref frame.Value);
+                try
+                {
+                    await bufferWriter.WriteFrameAsync(frame.Value, frame.Serial, timestamp, _videoFrameDuration, _cts.Token);
+                }
+                finally { UnrefFrame(ref frame.Value); }
             }
         }
 
@@ -1002,9 +1016,7 @@ namespace NitroSharp.Media
                 _audioPipe?.Writer.CancelPendingFlush();
                 _audioPipe?.Reader.CancelPendingRead();
                 _audioSource?.Stop();
-                _videoBuffer?.Writer.Clear();
-                if (_combinedTask is not null)
-                    await _combinedTask.ConfigureAwait(false);
+                await Task.WhenAll(_workers).ConfigureAwait(false);
             }
             catch (Exception) when (_cts.IsCancellationRequested)
             {
@@ -1032,7 +1044,7 @@ namespace NitroSharp.Media
 
         private static void NoVideoStream()
         {
-            throw new InvalidOperationException("Media file does not contain a video stream.");
+            throw new InvalidDataException("Media file does not contain a video stream.");
         }
     }
 }
