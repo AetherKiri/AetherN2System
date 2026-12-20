@@ -85,6 +85,12 @@ internal sealed partial class Video : RenderItem
     {
         base.Update(ctx);
         if (_disposed) return;
+        if (_media.PlaybackError is { } error)
+        {
+            ctx.RootLog.Warn($"Video playback failed for '{SourcePath}': {error.Message}");
+            World.DestroyEntity(this);
+            return;
+        }
         if (_uploadPending)
         {
             if (!_uploadFence.Signaled) return;

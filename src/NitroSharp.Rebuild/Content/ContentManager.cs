@@ -238,22 +238,25 @@ internal sealed class ContentManager : IDisposable
         }
     }
 
-    private string LooseFilePath(string path)
+    private string? FindLooseFile(string path)
     {
-        string fsPath = path;
-        if (Path.GetDirectoryName(path) is { } dir && Path.GetFileName(path) is { } filename)
-        {
-            fsPath = Path.Combine(dir, filename.ToLowerInvariant());
-        }
-        return Path.Combine(RootDirectory, fsPath);
+        // Android app storage can be case-sensitive. Preserve authored names
+        // before trying the lowercase filenames used by older installations.
+        string exact = Path.Combine(RootDirectory, path);
+        if (File.Exists(exact)) return exact;
+
+        string filename = Path.GetFileName(path);
+        string lower = filename.ToLowerInvariant();
+        if (filename == lower) return null;
+        string fallback = Path.Combine(RootDirectory, Path.GetDirectoryName(path) ?? "", lower);
+        return File.Exists(fallback) ? fallback : null;
     }
 
-    public bool Contains(string path) => File.Exists(LooseFilePath(path)) || LocateFileInArchives(path) is not null;
+    public bool Contains(string path) => FindLooseFile(path) is not null || LocateFileInArchives(path) is not null;
 
     private Stream OpenStream(string path)
     {
-        string fullPath = LooseFilePath(path);
-        if (File.Exists(fullPath))
+        if (FindLooseFile(path) is { } fullPath)
         {
             return File.OpenRead(fullPath);
         }

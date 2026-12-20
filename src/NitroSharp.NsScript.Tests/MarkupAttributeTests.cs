@@ -8,6 +8,29 @@ namespace NitroSharp.NsScript.Tests;
 
 public sealed class MarkupAttributeTests
 {
+    [Fact]
+    public void InlineValuePreservesSurroundingTextAndDoesNotParseTheValueAsMarkup()
+    {
+        var nodes = MarkupContent.Parse("前<VALUE name=$名前><value NAME='#time'>後", name => name switch
+        {
+            "$名前" => "<k>",
+            "#time" => "七時",
+            _ => null
+        }).Children;
+        Assert.Collection(nodes,
+            n => Assert.Equal("前", Assert.IsType<MarkupText>(n).Text),
+            n => Assert.Equal("<k>", Assert.IsType<MarkupText>(n).Text),
+            n => Assert.Equal("七時", Assert.IsType<MarkupText>(n).Text),
+            n => Assert.Equal("後", Assert.IsType<MarkupText>(n).Text));
+    }
+
+    [Fact]
+    public void MissingValueDoesNotConsumeFollowingDialogue()
+    {
+        var nodes = MarkupContent.Parse("<VALUE><VALUE name=$missing>next", _ => null).Children;
+        Assert.Equal("next", Assert.IsType<MarkupText>(Assert.Single(nodes)).Text);
+    }
+
     [Theory]
     [InlineData("VOICE", "on", NsVoiceAction.Play)]
     [InlineData("VOICE", "off", NsVoiceAction.Stop)]

@@ -192,7 +192,8 @@ internal sealed class OpenALAudioSource : AudioSource
     private long _bytesPlayed;
     private float _volume = 1;
     private short[] _current = [];
-    private Exception? _failure;
+    private volatile Exception? _failure;
+    internal override Exception? PlaybackError => _failure;
 
     public OpenALAudioSource(OpenALAudioDevice device, int size, int count)
     {
@@ -216,8 +217,7 @@ internal sealed class OpenALAudioSource : AudioSource
             lock (OpenALAudioDevice.Sync)
             {
                 Activate();
-                if (_failure is not null)
-                    throw new InvalidOperationException("OpenAL streaming failed.", _failure);
+                if (_failure is not null) return false;
                 alGetSourcei(_source, AL_SOURCE_STATE, out int state);
                 return state is AL_PLAYING or AL_PAUSED || _task is { IsCompleted: false };
             }

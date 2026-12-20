@@ -16,6 +16,16 @@ with tempfile.TemporaryDirectory(prefix="aether-video-media-") as temporary:
     silent = temporary / "silent.mpg"
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=1.2", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=1.2", "-c:v", "mpeg1video", "-c:a", "mp2", "-f", "mpeg", "-y", str(generated)], check=True)
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=25:duration=0.44", "-c:v", "mpeg1video", "-an", "-f", "mpeg", "-y", str(silent)], check=True)
+    # Damage only the payload of two middle MP2 packets. The video track,
+    # packet boundaries and timestamps must remain playable.
+    damaged = temporary / "DamagedAudio.mpg"
+    data = bytearray(generated.read_bytes())
+    cursor = len(data) // 2
+    for _ in range(2):
+        packet = data.index(b"\x00\x00\x01\xc0", cursor)
+        cursor = packet + 6 + int.from_bytes(data[packet + 4:packet + 6], "big")
+        data[packet + 24:cursor] = b"\xdd" * (cursor - packet - 24)
+    damaged.write_bytes(data)
     environment = os.environ.copy()
     environment.setdefault("DOTNET_ROLL_FORWARD", "Major")
-    subprocess.run(["dotnet", "run", "--project", str(runtime / "tests/video_smoke/VideoSmoke.csproj"), "--", str(args.native_directory.resolve()), str(generated), str(silent)], env=environment, check=True)
+    subprocess.run(["dotnet", "run", "--project", str(runtime / "tests/video_smoke/VideoSmoke.csproj"), "--", str(args.native_directory.resolve()), str(generated), str(silent), str(damaged)], env=environment, check=True)

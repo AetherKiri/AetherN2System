@@ -12,9 +12,10 @@ internal sealed partial class TextBlock : RenderItem
     private readonly bool _verticalGlyphs;
 
     public TextBlock(EntityName name, Entity? parent, int priority, string markup,
-        TextRenderContext ctx, DesignSizeU maxBounds, FontSettings fontSettings, Vector4 margin)
+        GameContext context, DesignSizeU maxBounds, FontSettings fontSettings, Vector4 margin)
         : base(name, parent, priority)
     {
+        var ctx = context.RenderContext.Text;
         SaveMarkup = markup;
         SaveFontSettings = fontSettings;
         SaveMaxBounds = maxBounds;
@@ -22,7 +23,7 @@ internal sealed partial class TextBlock : RenderItem
         _verticalGlyphs = fontSettings.VerticalGlyphs;
         _layout = new TextLayout(maxBounds.Width, maxBounds.Height,
             rubyFontSizeMultiplier: fontSettings.RubyFontSizeMultiplier);
-        foreach (DialogueSegment segment in Dialogue.Parse(markup, fontSettings).Segments)
+        foreach (DialogueSegment segment in Dialogue.Parse(markup, fontSettings, context.ResolveMarkupValue).Segments)
         {
             if (segment is TextSegment text)
             {

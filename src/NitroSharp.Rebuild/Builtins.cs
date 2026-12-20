@@ -340,10 +340,8 @@ internal sealed partial class Builtins : BuiltInFunctions
         bool loop, bool alpha, string source)
     {
         if (!ResolveEntityPath(path, out EntityName name, out Entity? parent)) return;
-        Stream input = _ctx.Content.TryOpenStream(source)
-            ?? throw new FileNotFoundException("Movie file could not be opened.", source);
-        var video = new Video(name, parent, priority, input, _ctx.RenderContext.GraphicsDevice,
-            _ctx.AudioContext, loop, alpha) { SourcePath = source };
+        Video? video = OpenMovie(source, name, parent, priority, loop, alpha);
+        if (video is null) return;
         try { video.WithPosition(_ctx.RenderContext, x, y); video.Start(); }
         catch { video.Dispose(); throw; }
         _world.AddEntity(video);
@@ -351,26 +349,42 @@ internal sealed partial class Builtins : BuiltInFunctions
 
     public override void MoviePlay(string source, bool allowSkip)
     {
-        // Retail scripts also reference optional promotional movies from other editions.
-        Stream? input = _ctx.Content.TryOpenStream(source);
-        if (input is null && _ctx.Profile.NpaScheme == "muramasa"
-            && source.Equals("dx/mv_smg_PV.ngs", StringComparison.OrdinalIgnoreCase))
-        {
-            source = "dx/mvPV.ngs";
-            input = _ctx.Content.TryOpenStream(source);
-        }
-        if (input is null)
-        {
-            _log.Warn($"MoviePlay could not open '{source}'.");
-            return;
-        }
-        var video = new Video(EntityName.Parse("fullscreen-movie"), CurrentThread.EntityContext,
-            int.MaxValue, input, _ctx.RenderContext.GraphicsDevice, _ctx.AudioContext, false, false)
-            { SourcePath = source, Fullscreen = true, AllowFullscreenSkip = allowSkip };
+        Video? video = OpenMovie(source, EntityName.Parse("fullscreen-movie"), CurrentThread.EntityContext,
+            int.MaxValue, false, false, fullscreen: true, allowSkip: allowSkip);
+        if (video is null) return;
         try { video.Start(); }
         catch { video.Dispose(); throw; }
         _world.AddEntity(video);
         CurrentThread.WaitForFullscreenMovie(video, allowSkip);
+    }
+
+    private Video? OpenMovie(string source, EntityName name, Entity? parent, int priority,
+        bool loop, bool alpha, bool fullscreen = false, bool allowSkip = false)
+    {
+        try
+        {
+            Stream? input = _ctx.Content.TryOpenStream(source);
+            // Retail scripts also reference optional promotional movies from other editions.
+            if (input is null && fullscreen && _ctx.Profile.NpaScheme == "muramasa"
+                && source.Equals("dx/mv_smg_PV.ngs", StringComparison.OrdinalIgnoreCase))
+            {
+                source = "dx/mvPV.ngs";
+                input = _ctx.Content.TryOpenStream(source);
+            }
+            if (input is null)
+            {
+                _log.Warn($"Movie file '{source}' is missing.");
+                return null;
+            }
+            return new Video(name, parent, priority, input, _ctx.RenderContext.GraphicsDevice,
+                _ctx.AudioContext, loop, alpha)
+                { SourcePath = source, Fullscreen = fullscreen, AllowFullscreenSkip = allowSkip };
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or FFmpegException)
+        {
+            _log.Warn($"Could not open movie '{source}': {error.Message}");
+            return null;
+        }
     }
 
     public override void WaitPlay(in EntityQuery query, bool allowSkip = false) => CurrentThread.WaitForMedia(query, allowSkip);
@@ -465,7 +479,7 @@ internal sealed partial class Builtins : BuiltInFunctions
                     font = font with { DefaultOutlineColor = null };
                 }
             }
-            _world.AddEntity(new TextBlock(name, parent, priority, markup, _ctx.RenderContext.Text,
+            _world.AddEntity(new TextBlock(name, parent, priority, markup, _ctx,
                 new DesignSizeU(maxWidth, maxHeight), font, margin))
                 .WithPosition(_ctx.RenderContext, x, y);
         }

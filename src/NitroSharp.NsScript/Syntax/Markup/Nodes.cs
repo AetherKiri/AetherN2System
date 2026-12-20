@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Immutable;
 
 namespace NitroSharp.NsScript.Syntax.Markup
@@ -38,9 +39,11 @@ namespace NitroSharp.NsScript.Syntax.Markup
             visitor.VisitContent(this);
         }
 
-        public static MarkupContent Parse(string text)
+        public static MarkupContent Parse(string text) => Parse(text, null);
+
+        public static MarkupContent Parse(string text, Func<string, string?>? resolveValue)
         {
-            var parser = new MarkupParser(text);
+            var parser = new MarkupParser(text, resolveValue);
             return parser.Parse();
         }
     }

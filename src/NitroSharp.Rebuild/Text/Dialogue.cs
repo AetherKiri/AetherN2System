@@ -18,9 +18,9 @@ internal sealed class Dialogue
     public ImmutableArray<DialogueSegment> Segments { get; }
     public VoiceSegment? Voice { get; }
 
-    public static Dialogue Parse(string markup, FontSettings fontConfig)
+    public static Dialogue Parse(string markup, FontSettings fontConfig, Func<string, string?>? resolveValue = null)
     {
-        var root = MarkupContent.Parse(markup);
+        var root = MarkupContent.Parse(markup, resolveValue);
         return new MarkupTreeFlattener().FlattenContent(root, fontConfig);
     }
 

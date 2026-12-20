@@ -204,7 +204,7 @@ internal sealed class NativeSaveMenu
         void Text(string name, string text, float x, float y, float w, float h, uint size, int priority, Vector4? color = null)
         {
             var font = Process.FontSettings with { DefaultFontSize = new PtFontSize(size), DefaultTextColor = color ?? Vector4.One };
-            var block = new TextBlock(EntityName.Parse(name), _content, priority, text, ctx.RenderContext.Text,
+            var block = new TextBlock(EntityName.Parse(name), _content, priority, text, ctx,
                 new DesignSizeU((uint)MathF.Max(1, w), (uint)MathF.Max(1, h)), font, Vector4.Zero);
             block.Transform.Position = new Vector3(x, y, 0);
             ctx.World.AddEntity(block);

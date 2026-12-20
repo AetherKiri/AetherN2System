@@ -572,7 +572,7 @@ namespace NitroSharp.Graphics
         {
             string markup = r.ReadString(); FontSettings font = SaveIO.ReadFont(r);
             var bounds = new DesignSizeU(r.ReadUInt32(), r.ReadUInt32()); Vector4 margin = SaveIO.ReadVector4(r);
-            return new TextBlock(name, parent, priority, markup, ctx.RenderContext.Text, bounds, font, margin);
+            return new TextBlock(name, parent, priority, markup, ctx, bounds, font, margin);
         }
 
         internal void RestoreMuramasaChoicePosition(GameContext ctx)
@@ -834,7 +834,7 @@ namespace NitroSharp.Graphics
             for (int i = start; i < end; i++)
             {
                 if (parts[i] is not CompiledDialogueBlockPart.Markup markup) continue;
-                foreach (var segment in Dialogue.Parse(markup.GetText(_token.Module), Process.FontSettings).Segments)
+                foreach (var segment in Dialogue.Parse(markup.GetText(_token.Module), Process.FontSettings, ctx.ResolveMarkupValue).Segments)
                 {
                     if (segment is not TextSegment text) continue;
                     if (!cleared)

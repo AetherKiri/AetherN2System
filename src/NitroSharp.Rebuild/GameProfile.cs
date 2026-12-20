@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using NitroSharp.Text;
@@ -43,6 +44,7 @@ public sealed class GameProfile
     internal string? ImportedSaveProduct { get; set; }
     internal string? LocalizedSaveProduct { get; set; }
     internal bool TranslatedLegacyNps { get; set; }
+    internal IReadOnlyDictionary<string, string>? DialogueVariableAliases { get; set; }
 
     public static GameProfile Read(Stream stream)
     {
