@@ -54,6 +54,7 @@ Step();
 Interaction(false);
 Interaction(true);
 AudioWait();
+MusicFade();
 Run("silent", 11);
 PauseAtLastFrame();
 Loop();
@@ -211,6 +212,78 @@ void AudioWait()
     Console.WriteLine("RESULT audio-wait steady-loop-nonblocking fade300-completed finite-playback-completed timeout40-completed");
     ctx.World.DestroyEntity(audio);
     Step();
+}
+
+void MusicFade()
+{
+    var thread = ctx.World.MainProcess.MainThread;
+    AudioEntity Register(string name)
+    {
+        var audio = ctx.World.AddEntity(new AudioEntity(EntityName.Parse(name), thread,
+            () => File.OpenRead(Path.Combine(output, "generated.mpg")), ctx.AudioContext,
+            NsAudioKind.BackgroundMusic, ctx.VM) { SourcePath = "generated.mpg" });
+        audio.SetAlias(EntityAlias.Parse(name));
+        audio.SetLooping(true);
+        audio.Request(NsEntityAction.Lock);
+        return audio;
+    }
+
+    var previous = Register("music1");
+    var current = Register("music2");
+    Step();
+    previous.Request(NsEntityAction.Play);
+    previous.Request(NsEntityAction.DestroyWhenIdle);
+    previous.SetVolume(0, TimeSpan.FromMilliseconds(200));
+    current.Request(NsEntityAction.Play);
+    previous.AdvanceVolume(100);
+    if (!previous.IsPlaying || !current.IsPlaying || previous.Volume != .5f)
+        throw new Exception("Music crossfade ended early.");
+    previous.AdvanceVolume(100);
+    if (previous.IsPlaying || previous.IsPlaybackWaitActive)
+        throw new Exception("Faded music retained its playback stream.");
+
+    var group = EntityQuery.Parse("@music*");
+    ctx.Builtins.SetVolume(group, TimeSpan.Zero, new NsRational(300, 1000));
+    ctx.Builtins.SetVolume(group, TimeSpan.Zero, new NsRational(1000, 1000));
+    if (previous.IsPlaying || !current.IsPlaying || current.Volume != 1)
+        throw new Exception("A group volume change revived the previous track.");
+    current.SetVolume(0, TimeSpan.Zero);
+    if (current.IsPlaying) throw new Exception("An immediate zero did not stop playback.");
+    Step();
+    ctx.Builtins.Request(EntityQuery.Parse("@music1"), NsEntityAction.Play);
+    if (!previous.IsPlaying) throw new Exception("A faded locked track lost its alias.");
+
+    AudioEntity RoundTrip(AudioEntity track)
+    {
+        using var bytes = new MemoryStream();
+        using var writer = new BinaryWriter(bytes);
+        track.WriteAudioSave(writer);
+        bytes.Position = 0;
+        using var reader = new BinaryReader(bytes);
+        return AudioEntity.ReadAudioSave(EntityName.Parse("old"), thread, reader,
+            ctx, hasMediaEffects: true, retireWhenIdle: track.RetireWhenIdle);
+    }
+
+    // Older slots could contain a started, silent loop marked Disused.
+    current.Request(NsEntityAction.Play);
+    current.Request(NsEntityAction.DestroyWhenIdle);
+    using var restored = RoundTrip(current);
+    restored.SetVolume(1, TimeSpan.Zero);
+    if (restored.IsPlaying) throw new Exception("Loading a silent retired track resumed playback.");
+    restored.Request(NsEntityAction.Play);
+    if (!restored.IsPlaying) throw new Exception("A restored track could not be replayed.");
+
+    // A newly started fade-in also has zero volume until its first update.
+    current.SetVolume(1, TimeSpan.FromMilliseconds(200));
+    using var incoming = RoundTrip(current);
+    incoming.AdvanceVolume(100);
+    if (!incoming.IsPlaying || incoming.Volume != .5f)
+        throw new Exception("Loading at the start of a fade-in discarded the new track.");
+
+    ctx.World.DestroyEntity(previous);
+    ctx.World.DestroyEntity(current);
+    Step();
+    Console.WriteLine("RESULT music fade, wildcard volume, replay and legacy silent loop passed");
 }
 
 void Loop()
