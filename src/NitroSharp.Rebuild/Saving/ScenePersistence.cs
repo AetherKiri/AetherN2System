@@ -165,7 +165,7 @@ namespace NitroSharp.Saving
                         Kind.DialoguePage => ReadPage(),
                         Kind.TextBlock => TextBlock.ReadTextSave(name, parent!, priority, reader, ctx),
                         Kind.FrameSequence => FrameSequence.ReadSequenceSave(name, parent, priority, reader, ctx),
-                        Kind.Audio => AudioEntity.ReadAudioSave(name, parent, reader, ctx, hasMediaEffects),
+                        Kind.Audio => AudioEntity.ReadAudioSave(name, parent, reader, ctx, hasMediaEffects, retire),
                         Kind.Video => Video.ReadVideoSave(name, parent, priority, reader, ctx, hasMediaEffects),
                         Kind.Scrollbar => Scrollbar.ReadScrollbarSave(name, parent, priority, reader, ctx, resolve),
                         Kind.Choice => ChoiceEntity.ReadChoiceSave(name, parent, reader, resolve),
@@ -962,7 +962,8 @@ namespace NitroSharp.Media
             w.Write(_fadeDuration); w.Write(_fadeElapsed);
             _pan.Write(w); _frequency.Write(w);
         }
-        internal static AudioEntity ReadAudioSave(EntityName name, Entity? parent, BinaryReader r, GameContext ctx, bool hasMediaEffects)
+        internal static AudioEntity ReadAudioSave(EntityName name, Entity? parent, BinaryReader r, GameContext ctx,
+            bool hasMediaEffects, bool retireWhenIdle)
         {
             string path = r.ReadString(); var kind = (NsAudioKind)r.ReadInt32();
             var audio = new AudioEntity(name, parent,
@@ -982,7 +983,10 @@ namespace NitroSharp.Media
                     audio._pan = AudioRamp.Read(r);
                     audio._frequency = AudioRamp.Read(r);
                 }
-                if (started)
+                // Older saves kept Disused tracks decoding silently after a
+                // fade-out. Restore their registered sounds without restarting
+                // those streams. A pending fade-in can also start at zero.
+                if (started && !(retireWhenIdle && audio.IsFadedOut))
                 {
                     var stream = audio.GetPlaybackStream();
                     stream.RestorePosition(position); audio.Play();

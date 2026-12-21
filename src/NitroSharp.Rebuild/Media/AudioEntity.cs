@@ -64,7 +64,8 @@ internal sealed partial class AudioEntity : Entity
     }
     public TimeSpan Elapsed => _playbackStarted ? _stream?.Elapsed ?? TimeSpan.Zero : TimeSpan.Zero;
     public bool IsPlaying => _playbackStarted && _stream is { IsPlaying: true };
-    public bool IsIdle => (_hasPlayed && !IsPlaying) || (_volume == 0 && _fadeDuration == 0);
+    private bool IsFadedOut => _volume == 0 && _fadeDuration == 0;
+    public bool IsIdle => (_hasPlayed && !IsPlaying) || IsFadedOut;
     internal bool IsPlaybackWaitActive => !_disposed && (_fadeDuration > 0 || (!_looping && IsPlaying));
     public float Volume => _volume;
 
@@ -171,13 +172,10 @@ internal sealed partial class AudioEntity : Entity
     {
         _fadeStart = _volume;
         _fadeTarget = Math.Max(0, volume);
-        _fadeDuration = (float)Math.Max(0, duration.TotalMilliseconds);
+        _fadeDuration = _fadeStart == _fadeTarget ? 0 : (float)Math.Max(0, duration.TotalMilliseconds);
         _fadeElapsed = 0;
         if (_fadeDuration == 0)
-        {
-            _volume = _fadeTarget;
-            ApplyVolume();
-        }
+            FinishVolumeChange();
     }
 
     public void SetPan(NsRational pan, TimeSpan duration, NsEaseFunction ease)
@@ -225,10 +223,26 @@ internal sealed partial class AudioEntity : Entity
         if (_fadeDuration == 0)
             return;
         _fadeElapsed = Math.Min(_fadeDuration, _fadeElapsed + Math.Max(0, milliseconds));
-        _volume = _fadeStart + (_fadeTarget - _fadeStart) * (_fadeElapsed / _fadeDuration);
         if (_fadeElapsed >= _fadeDuration)
-            _fadeDuration = 0;
+        {
+            FinishVolumeChange();
+            return;
+        }
+        _volume = _fadeStart + (_fadeTarget - _fadeStart) * (_fadeElapsed / _fadeDuration);
         ApplyVolume();
+    }
+
+    private void FinishVolumeChange()
+    {
+        _volume = _fadeTarget;
+        _fadeDuration = 0;
+        // N2 stops playback at script volume zero, even on a locked sound.
+        // Keep the entity and alias for Play. A later group volume change
+        // must not bring the old loop back. System mute only affects gain.
+        if (_volume == 0 && _playbackStarted)
+            Stop();
+        else
+            ApplyVolume();
     }
 
     private void ApplyVolume()
