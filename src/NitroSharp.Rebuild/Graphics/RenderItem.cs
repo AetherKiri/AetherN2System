@@ -56,6 +56,7 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
 
     public ref RgbaFloat Color => ref _color;
     public ref Transform Transform => ref _transform;
+    internal MotionTrail? Trail { get; set; }
     internal Transform VisualTransform
     {
         get
@@ -121,6 +122,9 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
     public override void Update(GameContext ctx)
     {
         bool finish = ctx.StorySkipping;
+        Transform previous = Trail is null ? default : Transform;
+        bool moving = _moveAnimation is not null || _bezierMoveAnimation is not null
+            || _scaleAnimation is not null || _rotationAnimation is not null;
         Distortion?.Update(ctx.DeltaTime, finish);
         AdvanceAnimation(ref _shake, ctx.DeltaTime, finish);
         AdvanceAnimation(ref _fadeAnimation, ctx.DeltaTime, finish);
@@ -128,6 +132,7 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
         AdvanceAnimation(ref _bezierMoveAnimation, ctx.DeltaTime, finish);
         AdvanceAnimation(ref _scaleAnimation, ctx.DeltaTime, finish);
         AdvanceAnimation(ref _rotationAnimation, ctx.DeltaTime, finish);
+        Trail?.Update(previous, Transform, ctx.DeltaTime, moving, finish);
         if (_transitionActive && _transition?.Update(ctx.DeltaTime, finish) is false) _transitionActive = false;
 
         if (RetireWhenIdle && !IsLocked && !HasActiveAnimations) World.DestroyEntity(this);
@@ -181,6 +186,29 @@ internal abstract partial class RenderItem : Entity, IComparable<RenderItem>
         _transition?.Dispose();
         _transition = new MaskTransition(mask, source, destination, feather, duration, ease);
         _transitionActive = duration > TimeSpan.Zero;
+    }
+
+    protected void DrawTexture(RenderContext ctx, DrawBatch batch, DesignSize size, Texture texture,
+        Vector2 topLeft, Vector2 bottomRight)
+    {
+        if (Trail is { Behind: true, VisibleCount: > 0 } back) DrawTrail(back);
+        var quad = QuadPrimitive.Create(size, GetVisualMatrix(ctx, size, true, false),
+            topLeft, bottomRight, Color.ToVector4());
+        PushQuad(ctx, batch, quad, texture, null);
+        if (Trail is { Behind: false, VisibleCount: > 0 } front) DrawTrail(front);
+
+        void DrawTrail(MotionTrail trail)
+        {
+            Vector4 tint = Color.ToVector4();
+            tint.W *= trail.Alpha;
+            for (int age = trail.VisibleCount; age > 0; age--)
+            {
+                var matrix = ctx.GetTransformMatrix(trail.Sample(age), size, true, false);
+                if (_camera is not null) matrix *= _camera.Projection(ctx, Priority);
+                var echo = QuadPrimitive.Create(size, matrix, topLeft, bottomRight, tint);
+                PushQuad(ctx, batch, echo, texture, null);
+            }
+        }
     }
 
     protected void PushQuad(RenderContext context, DrawBatch batch, in QuadPrimitive quad, Texture texture, ScreenRectU? scissor)

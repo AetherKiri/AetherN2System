@@ -21,6 +21,36 @@ namespace NitroSharp.Tests;
 
 public sealed class ScenePersistenceTests
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void MuramasaReinitializesOnlyMissingLockedGroups(bool box, bool music)
+    {
+        using var script = new Script("""
+            chapter main { $resumed = $BOX_Init && $BGM_Init; }
+            function SystemInit() {
+                $ran = true;
+                if (!$BOX_Init) { $BOX_Init = true; }
+                if (!$BGM_Init) { $BGM_Init = true; }
+            }
+            """);
+        GameContext ctx = script.Context;
+        Process process = ctx.World.MainProcess;
+        ctx.VM.SetHostVariable("BOX_Init", ConstantValue.True);
+        ctx.VM.SetHostVariable("BGM_Init", ConstantValue.True);
+        if (box) process.MainThread.SetAlias(EntityAlias.Parse("box0"));
+        if (music) process.MainThread.SetAlias(EntityAlias.Parse("mbgm02"));
+        GameSaveManager.ReconcileMuramasaInit(ctx.VM, process);
+        Assert.Equal(box, ctx.VM.GetHostVariable("BOX_Init").AsBool());
+        Assert.Equal(music, ctx.VM.GetHostVariable("BGM_Init").AsBool());
+        ctx.World.BeginFrame();
+        process.MainThread.AdvanceScript(ctx.VM, new Builtins(ctx));
+        Assert.Equal(!box || !music, ctx.VM.GetHostVariable("ran").AsBool() == true);
+        Assert.True(ctx.VM.GetHostVariable("resumed").AsBool());
+    }
+
     [Fact]
     public void SceneRoundtripKeepsHierarchyAliasesChoiceReferencesAndDrawState()
     {
@@ -50,6 +80,8 @@ public sealed class ScenePersistenceTests
         var sprite = ctx.World.AddEntity(new Sprite(EntityName.Parse("plate"), scope, 11,
             SpriteTexture.SolidColor(RgbaFloat.White, new DesignSizeU(8, 8))));
         sprite.SetTone(NsTone.Sepia);
+        sprite.Trail = new MotionTrail(3, 500, 50, true);
+        sprite.Trail.Update(Transform.Default, visual.Transform, 125, true, false);
         sprite.Request(NsEntityAction.DestroyWhenIdle);
         knob.ScrollTarget = visual; knob.ScrollSpeed = 3;
         visual.SetAlias(EntityAlias.Parse("active-image"));
@@ -81,12 +113,24 @@ public sealed class ScenePersistenceTests
         var restoredKnob = (Scrollbar)restoredScope.TryGetChild(EntityName.Parse("scroll"))!;
         var restoredPlate = Assert.IsType<Sprite>(restoredScope.TryGetChild(EntityName.Parse("plate")));
         Assert.Equal(NsTone.Sepia, restoredPlate.Tone);
+        Assert.NotNull(restoredPlate.Trail);
+        Assert.True(restoredPlate.Trail.Behind);
+        Assert.Equal(.5f, restoredPlate.Trail.Alpha);
+        Assert.Equal(3, restoredPlate.Trail.VisibleCount);
+        Assert.Equal(18f, restoredPlate.Trail.Sample(1).Rotation.Z, 4);
+        Assert.Equal(1.2f, restoredPlate.Trail.Sample(2).Scale.X, 4);
+        Assert.Equal(Vector3.Zero, restoredPlate.Trail.Sample(3).Position);
         Assert.True(restoredPlate.RetireWhenIdle);
         Assert.Same(restoredVisual, restoredKnob.ScrollTarget);
         Assert.Equal(.25f, restoredKnob.Value); Assert.Equal(3, restoredKnob.ScrollSpeed);
         ctx.World.BeginFrame();
         Assert.False(restoredSecond.IsEnabled);
         Assert.Equal(saved, ScenePersistence.Capture(ctx, restored));
+        restoredPlate.Trail.Update(visual.Transform, visual.Transform, 150, false, false);
+        Assert.Equal(0, restoredPlate.Trail.VisibleCount);
+        restoredPlate.Trail.Update(Transform.Default, visual.Transform, 20, true, false);
+        restoredPlate.Trail.Update(visual.Transform, visual.Transform, 20, true, true);
+        Assert.Equal(0, restoredPlate.Trail.VisibleCount);
         restoredVisual.Distortion.Update(725, false);
         Assert.Equal(1000, restoredVisual.Distortion.Strength);
         Assert.False(restoredVisual.Distortion.Animating);
@@ -136,10 +180,10 @@ public sealed class ScenePersistenceTests
         private readonly string _root = Path.Combine(Path.GetTempPath(), "scene-save-test-" + Guid.NewGuid().ToString("N"));
         private readonly Stream _globals;
         internal GameContext Context { get; }
-        public Script()
+        public Script(string source = "chapter main { WaitKey(); }")
         {
             Directory.CreateDirectory(_root);
-            File.WriteAllText(Path.Combine(_root, "story.nss"), "chapter main { WaitKey(); }", Encoding.UTF8);
+            File.WriteAllText(Path.Combine(_root, "story.nss"), source, Encoding.UTF8);
             var compilation = new Compilation(_root, Encoding.UTF8);
             var emitted = compilation.Emit([compilation.GetSourceModule("story.nss")], _root, "globals");
             Assert.Empty(emitted.Diagnostics);

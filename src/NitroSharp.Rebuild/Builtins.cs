@@ -863,6 +863,12 @@ internal sealed partial class Builtins : BuiltInFunctions
                 audio.SetLooping(enable);
     }
 
+    public override void SetStream(in EntityQuery query, TimeSpan position)
+    {
+        foreach (Entity entity in Query(query))
+            if (entity is AudioEntity audio) audio.SetPosition(position);
+    }
+
     public override void SetLoopRegion(in EntityQuery query, TimeSpan loopStart, TimeSpan loopEnd)
     {
         foreach (Entity entity in Query(query))
@@ -1004,6 +1010,14 @@ internal sealed partial class Builtins : BuiltInFunctions
         WaitOpt(Thread.WaitCondition.BezierMoveCompleted, query, wait ? duration : TimeSpan.Zero);
     }
 
+    public override void SetMotionTrail(in EntityQuery query, int count, int opacity, int interval, bool behind)
+    {
+        foreach (Entity entity in Query(query))
+            foreach (Entity node in entity.DescendantsAndSelf())
+                if (node is RenderItem item and (Sprite or PlainEffect or SolidColorRect or FrameSequence))
+                    item.Trail = count == 0 ? null : new MotionTrail(count, opacity, interval, behind);
+    }
+
     public override void SetTone(in EntityQuery query, NsTone tone)
     {
         foreach (Entity entity in Query(query))
@@ -1118,6 +1132,10 @@ internal sealed partial class Builtins : BuiltInFunctions
     {
         foreach (Entity entity in Query(query))
         {
+            // Save screens send PushText to mixed rows of text, thumbnails and
+            // mouse states. Only text objects have a reveal animation to finish.
+            if (action == NsEntityAction.NoTextAnimation && entity is not (DialoguePage or TextBlock))
+                continue;
             if (!entity.Request(action))
             {
                 _log.Warn(

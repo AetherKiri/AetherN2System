@@ -19,6 +19,7 @@ internal sealed partial class AudioEntity : Entity
     private float _appliedVolume = float.NaN;
     private MediaStream? _stream;
     private bool _playbackStarted;
+    private TimeSpan _startPosition;
     private bool _hasPlayed;
     private bool _disposed;
     private bool _looping;
@@ -62,7 +63,7 @@ internal sealed partial class AudioEntity : Entity
             return (_duration = MediaStream.ProbeAudioDuration(input)).Value;
         }
     }
-    public TimeSpan Elapsed => _playbackStarted ? _stream?.Elapsed ?? TimeSpan.Zero : TimeSpan.Zero;
+    public TimeSpan Elapsed => _playbackStarted ? _stream?.Elapsed ?? TimeSpan.Zero : _startPosition;
     public bool IsPlaying => _playbackStarted && _stream is { IsPlaying: true };
     private bool IsFadedOut => _volume == 0 && _fadeDuration == 0;
     public bool IsIdle => (_hasPlayed && !IsPlaying) || IsFadedOut;
@@ -126,6 +127,19 @@ internal sealed partial class AudioEntity : Entity
         }
     }
 
+    public void SetPosition(TimeSpan position)
+    {
+        if (_disposed || position < TimeSpan.Zero || position >= Duration) return;
+        bool playing = _playbackStarted;
+        bool paused = _stream?.SavePaused == true;
+        // Seek before starting the decoder workers, just as on slot restoration.
+        Stop();
+        _startPosition = position;
+        if (!playing) return;
+        Play();
+        if (paused) _stream?.Pause();
+    }
+
     private void Play()
     {
         if (_vm is not null) UpdateSystemGain(_vm);
@@ -136,6 +150,8 @@ internal sealed partial class AudioEntity : Entity
             stream.Resume();
         else
         {
+            if (_startPosition > TimeSpan.Zero) stream.RestorePosition(_startPosition);
+            _startPosition = TimeSpan.Zero;
             _playbackStarted = true;
             _hasPlayed = true;
             stream.Start();
@@ -149,6 +165,7 @@ internal sealed partial class AudioEntity : Entity
         finally
         {
             _stream = null;
+            _startPosition = TimeSpan.Zero;
             _playbackStarted = false;
             _pooledSource?.Dispose();
             _pooledSource = null;

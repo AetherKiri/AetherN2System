@@ -40,7 +40,8 @@ namespace NitroSharp.Saving
                 : throw new InvalidOperationException($"Save references an entity outside the scene: {entity.GetAbsolutePath()}");
             using var output = new MemoryStream();
             using var writer = new BinaryWriter(output, Encoding.UTF8, leaveOpen: true);
-            writer.Write(-5);
+            bool hasTrails = entities.Exists(entity => entity is RenderItem { Trail: not null });
+            writer.Write(hasTrails ? -6 : -5);
             writer.Write(entities.Count);
             foreach (Entity entity in entities)
             {
@@ -95,6 +96,11 @@ namespace NitroSharp.Saving
                     render.WriteRenderSave(writer);
                     writer.Write(render.Distortion is not null);
                     render.Distortion?.Write(writer);
+                    if (hasTrails)
+                    {
+                        writer.Write(render.Trail is not null);
+                        render.Trail?.Write(writer);
+                    }
                 }
             }
             writer.Write(process.Aliases.SaveEntries.Count);
@@ -121,7 +127,8 @@ namespace NitroSharp.Saving
             using var input = new MemoryStream(data, writable: false);
             using var reader = new BinaryReader(input, Encoding.UTF8);
             int count = reader.ReadInt32();
-            bool hasMediaEffects = count == -5;
+            bool hasTrails = count == -6;
+            bool hasMediaEffects = hasTrails || count == -5;
             bool hasRetirement = hasMediaEffects || count == -4;
             bool hasHideable = count == -3 || hasRetirement;
             bool extended = count == -2 || hasHideable;
@@ -185,6 +192,8 @@ namespace NitroSharp.Saving
                     if (entity is RenderItem visual) visual.ReadRenderSave(reader, ctx, hasHideable, hasRetirement);
                     if (entity is RenderItem distorted && hasMediaEffects && reader.ReadBoolean())
                         distorted.Distortion = SpriteDistortion.Read(reader);
+                    if (entity is RenderItem moving && hasTrails && reader.ReadBoolean())
+                        moving.Trail = MotionTrail.Read(reader);
                     if (entity is TextBlock text) text.RestoreMuramasaChoicePosition(ctx);
                     if (enabled) entity.Enable(); else entity.Disable();
                     if (locked) entity.Request(NsEntityAction.Lock);
@@ -976,6 +985,7 @@ namespace NitroSharp.Media
                 audio.SetLooping(looping);
                 bool started = r.ReadBoolean(); audio._hasPlayed = r.ReadBoolean(); bool paused = r.ReadBoolean();
                 TimeSpan position = TimeSpan.FromTicks(r.ReadInt64());
+                if (!started && position > TimeSpan.Zero) audio.SetPosition(position);
                 audio._volume = r.ReadSingle(); audio._fadeStart = r.ReadSingle(); audio._fadeTarget = r.ReadSingle();
                 audio._fadeDuration = r.ReadSingle(); audio._fadeElapsed = r.ReadSingle(); audio.ApplyVolume();
                 if (hasMediaEffects)

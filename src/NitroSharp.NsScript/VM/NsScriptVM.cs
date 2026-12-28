@@ -133,6 +133,12 @@ public sealed class NsScriptVM
     public ConstantValue GetHostVariable(string name)
         => GlobalsLookup.Variables.TryGetValue(name, out int index) ? _variables[index] : ConstantValue.Null;
 
+    public void SetHostVariable(string name, ConstantValue value)
+    {
+        int index = EnsureSaveGlobal(name, flag: false);
+        _variables[index] = value;
+    }
+
     public ConstantValue GetHostFlag(string name)
         => GlobalsLookup.Flags.TryGetValue(name, out int index) ? _flags[index] : ConstantValue.Null;
 
@@ -590,6 +596,19 @@ public sealed class NsScriptVM
         for (int i = 0; i < children; i++) ValidateSaveValue(ref reader, depth + 1, ref budget);
     }
 
+    // Run an optional startup helper in the restored thread's namespace before
+    // resuming its saved instruction. Do not create a second script process.
+    public bool TryQueueStartupFunction(ref NsScriptThreadState thread, string symbol)
+    {
+        if (thread.DoneExecuting) return false;
+        NsxModule root = thread.CallFrameStack[0].Module;
+        NsScriptThreadState? helper = CreateThread(root.Name, symbol);
+        if (helper is not { } entry || entry.CurrentFrame.RuntimeInfo.SubroutineKind != SubroutineKind.Function)
+            return false;
+        thread.CallFrameStack.Push(entry.CurrentFrame);
+        return true;
+    }
+
     public NsScriptThreadState? CreateThread(string moduleName, string symbol)
     {
         NsxModule? module = _currentModule is { } current && current.Name == _moduleLocator.NormalizeModuleName(moduleName)
@@ -917,8 +936,8 @@ public sealed class NsScriptVM
                 case Opcode.Dispatch:
                 case Opcode.DispatchWide:
                     builtins.DialogueCallerModule = SceneCaller(ref thread);
-                    dispatchBuiltIn(ref program, ref thread, wide: opcode == Opcode.DispatchWide);
-                    frame.ProgramCounter = program.Position;
+                    if (dispatchBuiltIn(ref program, ref thread, wide: opcode == Opcode.DispatchWide))
+                        frame.ProgramCounter = program.Position;
                     return TickResult.Ok;
 
                 case Opcode.ActivateBlock:
@@ -979,7 +998,7 @@ public sealed class NsScriptVM
             thread.EvalStack.Push(ref value);
         }
 
-        void dispatchBuiltIn(ref BytecodeStream program, ref NsScriptThreadState thread, bool wide)
+        bool dispatchBuiltIn(ref BytecodeStream program, ref NsScriptThreadState thread, bool wide)
         {
             ref CallFrame frame = ref thread.CurrentFrame;
             ref ValueStack<ConstantValue> evalStack = ref thread.EvalStack;
@@ -989,6 +1008,31 @@ public sealed class NsScriptVM
             ConstantValue? result = null;
             switch (func)
             {
+                case BuiltInFunction.Escape:
+                    int levels = args.IsEmpty ? 0 : (int)(args[0].AsNumber() ?? 0);
+                    if (levels <= 0) break;
+                    evalStack.Pop(argCount);
+                    while (levels-- > 0 && !thread.DoneExecuting)
+                    {
+                        if (thread.CurrentFrame.HasCallScope) builtins.LeaveCallScope();
+                        thread.CallFrameStack.Pop();
+                    }
+                    // The caller resumes after its call opcode, with its own result slot.
+                    return false;
+                case BuiltInFunction.ClearScore:
+                    // Reset() replaces the scene. Only ClearScore resets script storage.
+                    string scope = args.IsEmpty ? "" : args[0].ConvertToString().ToUpperInvariant();
+                    if (scope is "LOCAL" or "ALL") Array.Clear(_variables);
+                    if (scope is "GLOBAL" or "ALL")
+                    {
+                        // The save directory is provided by the host, independent of progress.
+                        bool hasPath = GlobalsLookup.Flags.TryGetValue("SYSTEM_save_path", out int pathIndex);
+                        ConstantValue savePath = hasPath ? _flags[pathIndex] : default;
+                        Array.Clear(_flags);
+                        if (hasPath) _flags[pathIndex] = savePath;
+                        InitializeAudioDefaults();
+                    }
+                    break;
                 case BuiltInFunction.Array:
                     if (args.Length > 0) EnsureArray(args[0]).SetItems(args[1..]);
                     break;
@@ -1017,6 +1061,7 @@ public sealed class NsScriptVM
 
             evalStack.Pop(argCount);
             evalStack.Push(result ?? ConstantValue.Null);
+            return true;
         }
 
         CallFrame externalCall(ref BytecodeStream program)

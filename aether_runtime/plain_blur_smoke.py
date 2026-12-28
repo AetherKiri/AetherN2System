@@ -132,6 +132,17 @@ with tempfile.TemporaryDirectory(prefix='aether-mask-transition-') as cache:
             assert scanline() == stripes, 'lens persisted after deletion'
             advance(key=66)
             assert scanline() == lens, 'lens did not survive quickload'
-            print(f'{width}x{height} GPU blur, tone filters, rain, textured drops, lens and restoration passed')
+            advance()
+            advance()
+            moving = scanline()
+            head = next(x for x, color in enumerate(moving) if color[0] > 240)
+            assert 100 < head < 200, head
+            for age in range(1, 4):
+                near(moving[head + 5 - age * 30], (128, 0, 0, 255))
+            tick(60)
+            assert all(color[0] == 0 for color in scanline()[:300]), 'trail persisted after motion ended'
+            advance()
+            assert not any(20 < color[0] < 230 for color in scanline()), 'SetBlur(false) left a trail'
+            print(f'{width}x{height} GPU blur, motion trails, tone filters, rain, textured drops, lens and restoration passed')
         finally:
             lib.aether_n2system_destroy(handle)

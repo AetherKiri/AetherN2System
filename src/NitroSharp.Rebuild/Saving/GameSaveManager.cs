@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using MessagePack;
 using NitroSharp.Common;
@@ -19,6 +20,22 @@ namespace NitroSharp.Saving;
 
 internal sealed class GameSaveManager
 {
+    // Older saves taken after returning to the title can retain the init guards
+    // without the locked objects. Let SystemInit rebuild missing groups
+    // using the game's own assets and settings, without restarting live audio.
+    internal static void ReconcileMuramasaInit(NsScriptVM vm, Process process)
+    {
+        var aliases = process.Aliases.SaveEntries;
+        bool missingBox = vm.GetHostVariable("BOX_Init").AsBool() == true && !aliases.ContainsKey(EntityAlias.Parse("box0"));
+        bool missingMusic = vm.GetHostVariable("BGM_Init").AsBool() == true && !aliases.Keys.Any(alias =>
+            alias.Value.StartsWith("mbgm", StringComparison.Ordinal) || alias.Value.StartsWith("msong", StringComparison.Ordinal));
+        if (!missingBox && !missingMusic) return;
+        if (missingBox) vm.SetHostVariable("BOX_Init", ConstantValue.False);
+        if (missingMusic) vm.SetHostVariable("BGM_Init", ConstantValue.False);
+        // A mid-scene save can reach a dialogue block before the next scene's initializer.
+        vm.TryQueueStartupFunction(ref process.MainThread.State, "SystemInit");
+    }
+
     private const string TextSpeedFlag = "SYSTEM_text_speed";
     private const string TextSpeedInitializedFlag = "AETHER_hanachirasu_text_speed_initialized";
     private readonly GameContext _ctx;
@@ -141,6 +158,7 @@ internal sealed class GameSaveManager
             // globals by name first, and retain current common flags/settings.
             _ctx.VM.RestoreVariables(ReadGlobals(variables));
             Process process = ScenePersistence.Restore(_ctx, scene);
+            if (_ctx.Profile.NpaScheme == "muramasa") ReconcileMuramasaInit(_ctx.VM, process);
             _ctx.World.ReplaceMainProcess(process);
             // Requests belonging to the replaced scene must never save the
             // newly loaded scene into a previous caller's slot.
