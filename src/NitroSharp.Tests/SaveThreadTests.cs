@@ -9,6 +9,7 @@ using MessagePack;
 using NitroSharp.NsScript;
 using NitroSharp.NsScript.Compiler;
 using NitroSharp.NsScript.VM;
+using NitroSharp.Saving;
 using NitroSharp.Text;
 using Xunit;
 
@@ -49,19 +50,25 @@ public sealed class SaveThreadTests
         Assert.Equal(2, builtins.Assertions);
     }
 
-    [Fact]
-    public void SaveMadeBeforeMediaDispatchResumesAfterTheSameCall()
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public void SaveMadeBeforeNewCallsResumesAfterTheSameCall(bool legacyMedia, bool legacyProgress)
     {
         const string source = """
             chapter main {
                 MoviePlay("first", true);
+                LockVideo(true);
+                $previous = Conquest("test.nss", "main", null);
                 assert(true);
+                LockVideo(false);
                 DrawEffect("actor", 500, "LowWave", 0, 100, null);
                 MoviePlay("second", false);
                 assert(true);
             }
             """;
-        using var oldScript = new Script(source, legacyMedia: true);
+        using var oldScript = new Script(source, legacyMedia: legacyMedia, legacyProgress: legacyProgress);
         var oldVm = oldScript.CreateVm();
         var state = oldVm.CreateThread("test", "main")!.Value;
         var before = new TestBuiltins();
@@ -83,6 +90,66 @@ public sealed class SaveThreadTests
         Assert.True(state.DoneExecuting);
         Assert.Equal(1, after.Assertions);
         Assert.Equal(new[] { "LowWave", "second" }, after.Media);
+        Assert.Equal(new[] { false }, after.VideoLocks);
+    }
+
+    [Fact]
+    public void ConquestReadsUnloadedSourcesAndDistinguishesFalseFromNull()
+    {
+        const string source = """
+            chapter main {
+                LockVideo(true);
+                XBOX360_LockVideo(false);
+                assert(!Conquest("nss/other.nss", "first", null));
+                assert(!Conquest("file:nss/other.nss", "first", true));
+                assert(Conquest("other", "first", null));
+                assert(!Conquest("other", "second", null));
+                assert(Conquest("NSS/OTHER.NSS", "first", "NULL"));
+                assert(Conquest("other", "first", false));
+                assert(!Conquest("other", "first", null));
+                assert(Conquest("other", null, true));
+                assert(Conquest("other", "second", null));
+                assert(!Conquest("other", "missing", true));
+                assert(!Conquest("missing.nss", null, true));
+                assert(!Conquest("../other.nss", null, true));
+                assert(Conquest("other", null, false));
+                assert(!Conquest("other", "second", null));
+            }
+            """;
+        using var script = new Script(source, new() { ["other.nss"] = "scene first { } scene second { }" });
+        var vm = script.CreateVm();
+        var state = vm.CreateThread("test", "main")!.Value;
+        var builtins = new TestBuiltins { History = script.OpenHistory() };
+        for (int i = 0; i < 100 && !state.DoneExecuting; i++) vm.Tick(ref state, builtins);
+        Assert.True(state.DoneExecuting);
+        Assert.Equal(14, builtins.Assertions);
+        Assert.Equal(new[] { true, false }, builtins.VideoLocks);
+        Assert.True(script.OpenHistory().Conquest("test", [new("main", [])], "main", null));
+    }
+
+    [Fact]
+    public void ScriptReadHistoryPreservesPartialRoutesAndPersistsExplicitClears()
+    {
+        using var script = new Script("chapter main { }");
+        var history = script.OpenHistory();
+        ScriptRoutine[] routes = [new("left", ["a", "b"]), new("right", ["a"]), new("empty", [])];
+        string first = ScriptReadHistory.Key("test", "left", "a");
+        string second = ScriptReadHistory.Key("test", "left", "b");
+        history.MarkRead(first);
+        Assert.False(history.Conquest("test", routes, "left", null));
+        Assert.False(history.HasRead(second));
+        history.MarkRead(second);
+        Assert.True(history.Conquest("test", routes, "left", null));
+        Assert.False(history.Conquest("test", routes, "right", true));
+        history.CompleteTextlessRoutine("test", "empty");
+        Assert.True(script.OpenHistory().Conquest("test", routes, null, null));
+        Assert.True(history.Conquest("test", routes, "left", false));
+        Assert.False(script.OpenHistory().HasRead(first));
+        Assert.True(script.OpenHistory().Conquest("test", routes, "right", null));
+        Assert.True(history.Conquest("test", routes, null, false));
+        Assert.False(script.OpenHistory().Conquest("test", routes, "empty", null));
+        history.CompleteTextlessRoutine("test", "empty");
+        Assert.True(script.OpenHistory().Conquest("test", routes, "empty", null));
     }
 
     [Theory]
@@ -430,8 +497,10 @@ public sealed class SaveThreadTests
         Assert.Equal(1, builtins.Assertions);
     }
 
-    [Fact]
-    public void OldBlankLinesRelocateRoutineInlineCodeAndPageWithoutChangingNewSaves()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OldBlankLinesRelocateRoutineInlineCodeAndPageWithoutChangingNewSaves(bool withCalls)
     {
         const string source = """
             chapter main {
@@ -448,8 +517,9 @@ public sealed class SaveThreadTests
             }
             chapter later { assert(true); }
             """;
-        using var original = new Script(source, legacyBreaks: true);
-        using var current = new Script(source);
+        string input = withCalls ? source.Replace("chapter main {", "chapter main { LockVideo(true);") : source;
+        using var original = new Script(input, legacyBreaks: true, legacyProgress: withCalls);
+        using var current = new Script(input);
         var oldVm = original.CreateVm();
         var vm = current.CreateVm();
         var positions = new SaveDialoguePositions();
@@ -596,6 +666,16 @@ public sealed class SaveThreadTests
         public int Assertions;
         public int ScopeExits;
         public readonly List<string> Media = [];
+        public readonly List<bool> VideoLocks = [];
+        public ScriptReadHistory? History;
+        public override void LockVideo(bool locked) => VideoLocks.Add(locked);
+        public override bool Conquest(string file, string? scene, bool? value)
+        {
+            var routines = VM.GetReadRoutines(file, out string module);
+            return History?.Conquest(module, routines, scene, value) ?? false;
+        }
+        public override void CompleteTextlessRoutine(string module, string routine)
+            => History?.CompleteTextlessRoutine(module, routine);
         public override void DrawEffect(in EntityQuery query, TimeSpan duration, string effect,
             int start, int end, NsEaseFunction ease) => Media.Add(effect);
         public override void MoviePlay(string source, bool allowSkip) => Media.Add(source);
@@ -608,16 +688,21 @@ public sealed class SaveThreadTests
     {
         private readonly string _directory = Path.Combine(Path.GetTempPath(), "n2-save-thread-" + Guid.NewGuid().ToString("N"));
         public Script(string source, Dictionary<string, string>? additionalSources = null, bool legacyMedia = false,
-            bool legacyBreaks = false)
+            bool legacyBreaks = false, bool legacyProgress = false)
         {
             Directory.CreateDirectory(_directory);
             File.WriteAllText(Path.Combine(_directory, "test.nss"), source, Encoding.UTF8);
             foreach ((string name, string text) in additionalSources ?? [])
                 File.WriteAllText(Path.Combine(_directory, name), text, Encoding.UTF8);
-            var compilation = new Compilation(_directory, Encoding.UTF8) { LegacyMediaCalls = legacyMedia, LegacyDialogueBreaks = legacyBreaks };
+            var compilation = new Compilation(_directory, Encoding.UTF8)
+            {
+                OmittedCalls = (legacyMedia ? LegacyCalls.Media : 0) | (legacyProgress ? LegacyCalls.ProgressAndVideo : 0),
+                LegacyDialogueBreaks = legacyBreaks
+            };
             var diagnostics = compilation.Emit([compilation.GetSourceModule("test.nss")], _directory, "globals").Diagnostics;
-            if (!legacyMedia) Assert.Empty(diagnostics);
+            if (!legacyMedia && !legacyProgress) Assert.Empty(diagnostics);
         }
+        public ScriptReadHistory OpenHistory() => new(_directory, message => throw new IOException(message));
         public void ReplaceSource(string source) => File.WriteAllText(Path.Combine(_directory, "test.nss"), source, Encoding.UTF8);
         public NsScriptVM CreateVm() => new(new FileSystemNsxModuleLocator(_directory, _directory, Encoding.UTF8),
             new MemoryStream(File.ReadAllBytes(Path.Combine(_directory, "globals"))));

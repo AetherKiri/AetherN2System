@@ -17,7 +17,8 @@ public sealed class SaveDialoguePositions
             ? layout.MapPart(token.SubroutineIndex, token.Offset, part) : part;
 }
 
-internal sealed record DialogueSaveLayout(NsxModule Previous, NsxModule Current, int[][][] Before, int[][][] After)
+internal sealed record DialogueSaveLayout(NsxModule Previous, NsxModule Current, int[][][] Before, int[][][] After,
+    CallSaveLayout? Calls = null)
 {
     // The compiler emits chapters, scenes and functions in that order.
     internal static int[][][] PartEnds(SourceFileSymbol file)
@@ -39,6 +40,12 @@ internal sealed record DialogueSaveLayout(NsxModule Previous, NsxModule Current,
     }
 
     internal int MapPosition(int index, int position)
+    {
+        int mapped = MapDialoguePosition(index, position);
+        return Calls?.Map(mapped) ?? mapped;
+    }
+
+    private int MapDialoguePosition(int index, int position)
     {
         Subroutine old = Previous.GetSubroutine(index), current = Current.GetSubroutine(index);
         if (old.DialogueBlocks.Length != current.DialogueBlocks.Length || position < old.BytecodeStart

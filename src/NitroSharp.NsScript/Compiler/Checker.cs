@@ -175,8 +175,7 @@ namespace NitroSharp.NsScript.Compiler
         {
             string name = identifier.Value;
             BuiltInFunction? builtInFunction = WellKnownSymbols.LookupBuiltInFunction(name);
-            if (builtInFunction.HasValue && !(context.Compilation.LegacyMediaCalls
-                && builtInFunction is BuiltInFunction.DrawEffect or BuiltInFunction.MoviePlay))
+            if (builtInFunction.HasValue && (context.Compilation.OmittedCalls & Compilation.CallGroup(name)) == 0)
             {
                 return new LookupResult(builtInFunction.Value);
             }

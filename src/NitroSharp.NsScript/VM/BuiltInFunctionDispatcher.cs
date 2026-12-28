@@ -391,7 +391,14 @@ internal sealed class BuiltInFunctionDispatcher
                 break;
 
             case BuiltInFunction.XBOX360_LockVideo:
-                XBOX360_LockVideo(ref args);
+                _impl.LockVideo(args.TakeOptionalSwitch() ?? false);
+                break;
+            case BuiltInFunction.Conquest:
+                string file = args.TakeString();
+                ConstantValue target = args.TakeOpt(ConstantValue.Null);
+                string? scene = target.IsNull ? null : target.ConvertToString();
+                if (string.Equals(scene, "null", StringComparison.OrdinalIgnoreCase)) scene = null;
+                SetResult(ConstantValue.Boolean(_impl.Conquest(file, scene, args.TakeOptionalSwitch())));
                 break;
             case BuiltInFunction.XBOX360_IsSignin:
                 XBOX360_IsSignin(ref args);
@@ -1294,11 +1301,6 @@ internal sealed class BuiltInFunctionDispatcher
         _result = ConstantValue.Boolean(_impl.X360_IsSignedIn());
     }
 
-    private void XBOX360_LockVideo(ref ArgConsumer args)
-    {
-        bool unk = args.TakeBool();
-    }
-
     private void Fail()
     {
         throw new NotImplementedException();
@@ -1421,6 +1423,19 @@ internal sealed class BuiltInFunctionDispatcher
             int milliseconds = text is null ? (int)(value.AsNumber() ?? 0)
                 : int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) ? parsed : 0;
             return milliseconds == -1 ? null : TimeSpan.FromMilliseconds(unchecked((uint)milliseconds));
+        }
+
+        public bool? TakeOptionalSwitch()
+        {
+            ConstantValue value = TakeOpt(ConstantValue.Null);
+            if (value.IsNull) return null;
+            if (value.IsString)
+            {
+                string text = value.AsString()!;
+                if (text.Length == 0 || text.Equals("null", StringComparison.OrdinalIgnoreCase)) return null;
+                return text.Equals("true", StringComparison.OrdinalIgnoreCase);
+            }
+            return value.AsBool() ?? UnexpectedType<bool>(value.Type);
         }
 
         public bool TakeBool()

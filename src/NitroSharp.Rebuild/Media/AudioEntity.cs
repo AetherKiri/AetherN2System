@@ -19,6 +19,7 @@ internal sealed partial class AudioEntity : Entity
     private float _appliedVolume = float.NaN;
     private MediaStream? _stream;
     private bool _playbackStarted;
+    private bool _pausedByMenu;
     private TimeSpan _startPosition;
     private bool _hasPlayed;
     private bool _disposed;
@@ -98,12 +99,36 @@ internal sealed partial class AudioEntity : Entity
         }
     }
 
+    internal bool CompulsorySuspend { get; private set; }
+    internal bool SuspendForMenu => CompulsorySuspend || _kind is NsAudioKind.SoundEffect or NsAudioKind.Voice;
+
+    // Request changes the policy. The menu transition owns the pause, so
+    // manually paused streams must stay paused when the story resumes.
+    internal void SetMenuSuspended(bool suspended)
+    {
+        if (suspended)
+        {
+            if (!SuspendForMenu || !_playbackStarted || _stream is not { SavePaused: false }) return;
+            _stream.Pause();
+            _pausedByMenu = true;
+        }
+        else if (_pausedByMenu)
+        {
+            _pausedByMenu = false;
+            _stream?.Resume();
+        }
+    }
+
     public override bool Request(NsEntityAction action)
     {
         if (_disposed)
             return false;
         switch (action)
         {
+            case NsEntityAction.CompulsorySuspend:
+            case NsEntityAction.EntrustSuspend:
+                CompulsorySuspend = action == NsEntityAction.CompulsorySuspend;
+                return true;
             case NsEntityAction.DestroyWhenIdle:
                 RetireWhenIdle = true;
                 return true;
@@ -115,10 +140,12 @@ internal sealed partial class AudioEntity : Entity
                 Stop();
                 return true;
             case NsEntityAction.Pause:
+                _pausedByMenu = false;
                 if (_playbackStarted)
                     _stream?.Pause();
                 return true;
             case NsEntityAction.Resume:
+                _pausedByMenu = false;
                 if (_playbackStarted)
                     _stream?.Resume();
                 return true;
@@ -167,6 +194,7 @@ internal sealed partial class AudioEntity : Entity
             _stream = null;
             _startPosition = TimeSpan.Zero;
             _playbackStarted = false;
+            _pausedByMenu = false;
             _pooledSource?.Dispose();
             _pooledSource = null;
         }

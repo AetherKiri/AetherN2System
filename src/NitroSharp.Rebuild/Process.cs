@@ -10,6 +10,8 @@ namespace NitroSharp;
 
 internal sealed partial class Process : Entity
 {
+    public bool VideoLocked { get; set; }
+
     public FontSettings FontSettings { get; set; }
     private readonly List<Entity> _updateList = [];
     private readonly List<RenderItem> _renderList = [];

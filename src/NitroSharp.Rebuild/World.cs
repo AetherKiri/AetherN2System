@@ -7,6 +7,7 @@ using NitroSharp.Graphics;
 using NitroSharp.NsScript.VM;
 using System.IO;
 using NitroSharp.Saving;
+using NitroSharp.Media;
 
 namespace NitroSharp;
 
@@ -288,12 +289,19 @@ internal sealed class World : EntityScope
         _nativeMenuRequested = true;
     }
 
+    private void SetMenuAudioSuspended(bool suspended)
+    {
+        foreach (Entity entity in MainProcess.GetDescendants())
+            if (entity is AudioEntity audio) audio.SetMenuSuspended(suspended);
+    }
+
     private bool ApplyNativeSaveMenu(GameContext ctx)
     {
         if (!_nativeMenuRequested) return false;
         _nativeMenuRequested = false;
         if (ReferenceEquals(CurrentProcess, MainProcess)) ctx.Saves.CaptureStoryFrame();
         _nativeSaveMenu = new NativeSaveMenu(ctx, _nativeMenuMode);
+        if (_systemMenu is null) SetMenuAudioSuspended(true);
         CurrentProcess = AddEntity(_nativeSaveMenu.Process);
         CurrentProcess.Enable();
         return true;
@@ -304,6 +312,7 @@ internal sealed class World : EntityScope
         if (_nativeSaveMenu is not { } menu) return;
         _nativeSaveMenu = null;
         CurrentProcess = _systemMenu ?? MainProcess;
+        if (_systemMenu is null) SetMenuAudioSuspended(false);
         DestroyEntity(menu.Process);
     }
 
@@ -393,6 +402,7 @@ internal sealed class World : EntityScope
         var thread = AddEntity(new Thread(EntityName.Parse("main"), _systemMenu, state, isMain: true));
         _systemMenu.Enable();
         thread.Enable();
+        SetMenuAudioSuspended(true);
         CurrentProcess = _systemMenu;
         return true;
     }
@@ -401,6 +411,7 @@ internal sealed class World : EntityScope
     {
         if (_systemMenu is not { } menu || !menu.MainThread.State.DoneExecuting) return false;
         CurrentProcess = MainProcess;
+        SetMenuAudioSuspended(false);
         _systemMenu = null;
         DestroyEntity(menu);
         return true;

@@ -28,7 +28,7 @@ namespace NitroSharp.Saving
             Process, Blank, CallScope, Thread, Image, Sprite, SolidColor, DialogueBox,
             DialoguePage, TextBlock, FrameSequence, Audio, Video, Scrollbar, Choice,
             MouseState, PlainEffect, AlphaMask, TransparentSurface, MonochromeEffect, SepiaEffect, Stencil, ShadedAlphaMask, Camera,
-            NegaPosiEffect, KitanoBlueEffect, Weather, Lens
+            NegaPosiEffect, KitanoBlueEffect, Weather, Lens, CompulsoryAudio
         }
 
         public static byte[] Capture(GameContext ctx, Process process)
@@ -153,7 +153,7 @@ namespace NitroSharp.Saving
                     bool locked = reader.ReadBoolean();
                     bool retire = hasRetirement && kind is (Kind.PlainEffect or Kind.MonochromeEffect or Kind.SepiaEffect
                         or Kind.NegaPosiEffect or Kind.KitanoBlueEffect or Kind.Weather or Kind.Lens
-                        or Kind.SolidColor or Kind.TextBlock or Kind.Audio or Kind.Thread)
+                        or Kind.SolidColor or Kind.TextBlock or Kind.Audio or Kind.CompulsoryAudio or Kind.Thread)
                         && reader.ReadBoolean();
                     int priority = reader.ReadInt32();
                     Entity entity = kind switch
@@ -172,7 +172,8 @@ namespace NitroSharp.Saving
                         Kind.DialoguePage => ReadPage(),
                         Kind.TextBlock => TextBlock.ReadTextSave(name, parent!, priority, reader, ctx),
                         Kind.FrameSequence => FrameSequence.ReadSequenceSave(name, parent, priority, reader, ctx),
-                        Kind.Audio => AudioEntity.ReadAudioSave(name, parent, reader, ctx, hasMediaEffects, retire),
+                        Kind.Audio or Kind.CompulsoryAudio => AudioEntity.ReadAudioSave(name, parent, reader, ctx,
+                            hasMediaEffects, retire, kind == Kind.CompulsoryAudio),
                         Kind.Video => Video.ReadVideoSave(name, parent, priority, reader, ctx, hasMediaEffects),
                         Kind.Scrollbar => Scrollbar.ReadScrollbarSave(name, parent, priority, reader, ctx, resolve),
                         Kind.Choice => ChoiceEntity.ReadChoiceSave(name, parent, reader, resolve),
@@ -287,6 +288,7 @@ namespace NitroSharp.Saving
             Sprite { TransparentSurface: true } => Kind.TransparentSurface,
             Sprite when entity.GetType() == typeof(Sprite) => Kind.Sprite, SolidColorRect => Kind.SolidColor, DialogueBox => Kind.DialogueBox,
             DialoguePage => Kind.DialoguePage, TextBlock => Kind.TextBlock, FrameSequence => Kind.FrameSequence,
+            AudioEntity { CompulsorySuspend: true } => Kind.CompulsoryAudio,
             AudioEntity => Kind.Audio, Video => Kind.Video, ChoiceEntity => Kind.Choice,
             MouseStateEntity => Kind.MouseState,
             WeatherEffect => Kind.Weather, LensEffect => Kind.Lens,
@@ -958,7 +960,7 @@ namespace NitroSharp.Media
             w.Write(SourcePath ?? throw new NotSupportedException("Cannot save audio without a source asset path."));
             w.Write((int)_kind); w.Write(_looping); w.Write(_loopRegion is not null);
             if (_loopRegion is { } loop) { w.Write(loop.Start.Ticks); w.Write(loop.End.Ticks); }
-            w.Write(_playbackStarted); w.Write(_hasPlayed); w.Write(_stream?.SavePaused ?? false);
+            w.Write(_playbackStarted); w.Write(_hasPlayed); w.Write(!_pausedByMenu && _stream?.SavePaused == true);
             TimeSpan elapsed = Elapsed;
             if (_looping && elapsed > TimeSpan.Zero)
             {
@@ -972,12 +974,12 @@ namespace NitroSharp.Media
             _pan.Write(w); _frequency.Write(w);
         }
         internal static AudioEntity ReadAudioSave(EntityName name, Entity? parent, BinaryReader r, GameContext ctx,
-            bool hasMediaEffects, bool retireWhenIdle)
+            bool hasMediaEffects, bool retireWhenIdle, bool compulsorySuspend)
         {
             string path = r.ReadString(); var kind = (NsAudioKind)r.ReadInt32();
             var audio = new AudioEntity(name, parent,
                 () => ctx.Content.TryOpenStream(path) ?? throw new FileNotFoundException("Saved audio is missing.", path),
-                ctx.AudioContext, kind, ctx.VM) { SourcePath = path };
+                ctx.AudioContext, kind, ctx.VM) { SourcePath = path, CompulsorySuspend = compulsorySuspend };
             try
             {
                 bool looping = r.ReadBoolean();

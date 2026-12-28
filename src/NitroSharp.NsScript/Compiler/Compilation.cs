@@ -11,11 +11,23 @@ using NitroSharp.NsScript.VM;
 
 namespace NitroSharp.NsScript.Compiler;
 
+[Flags]
+internal enum LegacyCalls { None = 0, Media = 1, ProgressAndVideo = 2 }
+
 public class Compilation
 {
     internal bool LegacyDialogueBreaks { get; init; }
-    internal bool LegacyMediaCalls { get; init; }
-    internal Action<string, int, int>? RecordMediaCall { get; init; }
+    internal LegacyCalls OmittedCalls { get; init; }
+    internal LegacyCalls TrackedCalls { get; init; }
+    internal Action<string, int, int>? RecordCall { get; init; }
+
+    internal static LegacyCalls CallGroup(string name) => name switch
+    {
+        "DrawEffect" or "MoviePlay" => LegacyCalls.Media,
+        "Conquest" or "LockVideo" => LegacyCalls.ProgressAndVideo,
+        _ => LegacyCalls.None
+    };
+
     private readonly Encoding? _sourceTextEncoding;
     private readonly SourceTextDecodingOptions? _decodingOptions;
     protected readonly Dictionary<ResolvedPath, SyntaxTree> _syntaxTrees;

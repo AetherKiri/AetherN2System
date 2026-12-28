@@ -12,6 +12,24 @@ namespace NitroSharp.Tests;
 
 public sealed class SystemAudioSettingsTests
 {
+    [Theory]
+    [InlineData(NsAudioKind.BackgroundMusic, false)]
+    [InlineData(NsAudioKind.SoundEffect, true)]
+    [InlineData(NsAudioKind.Voice, true)]
+    public async Task MenuSuspendRequestsSetPolicyWithoutStartingPlayback(NsAudioKind kind, bool defaultPolicy)
+    {
+        await using var context = new AudioContext(new NitroSharp.Media.NullAudio.NullAudioDevice(AudioParameters.Default));
+        using var audio = new AudioEntity("track", null, () => throw new InvalidOperationException(), context, kind);
+        Assert.Equal(defaultPolicy, audio.SuspendForMenu);
+        Assert.True(audio.Request(EnumConversions.ToEntityAction(BuiltInConstant.CompulsorySuspend)));
+        Assert.True(audio.SuspendForMenu);
+        audio.SetMenuSuspended(true);
+        audio.SetMenuSuspended(false);
+        Assert.True(audio.Request(EnumConversions.ToEntityAction(BuiltInConstant.EntrustSuspend)));
+        Assert.Equal(defaultPolicy, audio.SuspendForMenu);
+        Assert.False(audio.IsPlaying);
+    }
+
     [Fact]
     public async Task RegisteredIdleMusicCanBeConfiguredAndSavedWithoutOpeningTheArchive()
     {

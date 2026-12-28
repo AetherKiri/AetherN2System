@@ -29,6 +29,8 @@ internal static class EnumConversions
             BuiltInConstant.Next => NsEntityAction.BacklogNextPage,
             BuiltInConstant.Decrement => NsEntityAction.BacklogPreviousLine,
             BuiltInConstant.Increment => NsEntityAction.BacklogNextLine,
+            BuiltInConstant.CompulsorySuspend => NsEntityAction.CompulsorySuspend,
+            BuiltInConstant.EntrustSuspend => NsEntityAction.EntrustSuspend,
             BuiltInConstant.Pause => NsEntityAction.Pause,
             BuiltInConstant.Resume => NsEntityAction.Resume,
             BuiltInConstant.Passive => NsEntityAction.Passive,

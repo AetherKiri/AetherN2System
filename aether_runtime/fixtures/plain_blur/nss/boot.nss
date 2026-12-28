@@ -66,5 +66,11 @@ chapter main
     SetBlur("actor", false);
     Move("actor", 1000, 0, 60, null, false);
     WaitKey();
+    LockVideo(true);
+    LockVideo(true);
+    CreateColor("cover", 5, 0, 0, 320, 180, "GREEN");
+    WaitKey();
+    XBOX360_LockVideo(false);
+    WaitKey();
     Exit();
 }

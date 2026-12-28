@@ -143,6 +143,13 @@ with tempfile.TemporaryDirectory(prefix='aether-mask-transition-') as cache:
             assert all(color[0] == 0 for color in scanline()[:300]), 'trail persisted after motion ended'
             advance()
             assert not any(20 < color[0] < 230 for color in scanline()), 'SetBlur(false) left a trail'
+            tick(60)
+            unlocked = scanline()
+            advance()
+            tick(10)
+            assert scanline() == unlocked, 'LockVideo must hold the last submitted frame'
+            advance()
+            assert sample(100, 90)[1] > 100, 'unlock must present changes made while locked'
             print(f'{width}x{height} GPU blur, motion trails, tone filters, rain, textured drops, lens and restoration passed')
         finally:
             lib.aether_n2system_destroy(handle)

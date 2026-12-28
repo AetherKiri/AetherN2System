@@ -44,6 +44,19 @@ internal sealed partial class Builtins : BuiltInFunctions
         _log = gameContext.RootLog;
     }
 
+    public override void LockVideo(bool locked) => _world.CurrentProcess.VideoLocked = locked;
+
+    public override bool Conquest(string file, string? scene, bool? value)
+    {
+        var routines = VM.GetReadRoutines(file, out string module);
+        return _ctx.Saves.History.Conquest(module, routines, scene, value);
+    }
+
+    public override void CompleteTextlessRoutine(string module, string routine)
+    {
+        if (!_world.IsSystemMenu) _ctx.ReadHistory?.CompleteTextlessRoutine(module, routine);
+    }
+
     private Thread CurrentThread => _world.CurrentProcess.CurrentThread;
     private Stopwatch Clock => _ctx.Clock;
 

@@ -339,8 +339,8 @@ internal ref struct Emitter
     {
         int start = _code.Position;
         EmitFunctionCallCore(callExpression);
-        if (callExpression.TargetName.Value is "DrawEffect" or "MoviePlay")
-            _context.Compilation.RecordMediaCall?.Invoke(_module.SourceFile.Name, start, _code.Position);
+        if ((_context.Compilation.TrackedCalls & Compilation.CallGroup(callExpression.TargetName.Value)) != 0)
+            _context.Compilation.RecordCall?.Invoke(_module.SourceFile.Name, start, _code.Position);
     }
 
     private void EmitFunctionCallCore(FunctionCallExpression callExpression)

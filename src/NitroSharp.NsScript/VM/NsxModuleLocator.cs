@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using NitroSharp.NsScript.Compiler;
+using NitroSharp.NsScript.Syntax;
 
 namespace NitroSharp.NsScript.VM;
 
@@ -33,6 +35,8 @@ public abstract class NsxModuleLocator
         return Path.GetExtension(name) is ".nss" or ".nsx" ? name[..^4] : name;
     }
 
+    internal virtual ScriptRoutine[]? ReadRoutines(string name) => null;
+
     internal virtual CompiledModuleSet? CompileModuleIfMissing(
         string name, GlobalsLookupTable globals, IReadOnlyDictionary<string, NsxModule> loadedModules,
         string[]? callerScopes = null) => null;
@@ -40,7 +44,7 @@ public abstract class NsxModuleLocator
     internal virtual DialogueSaveLayout? GetDialogueSaveLayout(NsxModule current, GlobalsLookupTable globals,
         byte[] savedHash) => null;
 
-    internal virtual MediaSaveLayout? GetMediaSaveLayout(NsxModule current, GlobalsLookupTable globals) => null;
+    internal virtual CallSaveLayout? GetCallSaveLayout(NsxModule current, GlobalsLookupTable globals, byte[]? savedHash) => null;
 
     /// <param name="name">Name without extension.</param>
     public abstract Stream OpenModule(string name);
@@ -65,6 +69,18 @@ public sealed class FileSystemNsxModuleLocator(string bytecodeDirectory, string 
         return _sourceResolver.TryResolvePath(name + ".nss") is { } source
             ? Path.ChangeExtension(Path.GetRelativePath(sourceDirectory, source.Value), null).Replace('\\', '/')
             : name;
+    }
+
+    internal override ScriptRoutine[]? ReadRoutines(string name)
+    {
+        // A query often precedes call_scene. Avoid compiling that scene outside
+        // its caller scope or allocating globals merely to inspect its text.
+        string file = name + ".nss";
+        if (_sourceResolver.TryResolvePath(file) is not { } path || !File.Exists(path.Value)) return null;
+        var compilation = new Compilation(_sourceResolver, sourceEncoding, decodingOptions);
+        var root = (SourceFileRoot)compilation.GetSyntaxTree(file).Root;
+        return root.SubroutineDeclarations.Select(routine => new ScriptRoutine(routine.Name.Value,
+            routine.DialogueBlocks.Select(block => block.Name).ToArray())).ToArray();
     }
 
     internal override CompiledModuleSet? CompileModuleIfMissing(
@@ -124,14 +140,18 @@ public sealed class FileSystemNsxModuleLocator(string bytecodeDirectory, string 
         NsxModule previous = Build(true, out var before);
         if (!savedHash.AsSpan().SequenceEqual(previous.SaveLayoutHash)) return null;
         NsxModule compiled = Build(false, out var after);
-        if (current.SaveLayoutHash is null || !current.SaveLayoutHash.AsSpan().SequenceEqual(compiled.SaveLayoutHash))
-            return null;
-        return new DialogueSaveLayout(previous, current, before, after);
+        if (compiled.SaveLayoutHash is null) return null;
+        if (compiled.SaveLayoutHash.AsSpan().SequenceEqual(current.SaveLayoutHash))
+            return new DialogueSaveLayout(previous, current, before, after);
+        // Pre-pagination saves also predate Conquest/LockVideo. Move to the
+        // intermediate layout first so inline code keeps the right part index.
+        var calls = GetCallSaveLayout(current, globals, compiled.SaveLayoutHash);
+        return calls is null ? null : new DialogueSaveLayout(previous, compiled, before, after, calls);
 
         NsxModule Build(bool legacy, out int[][][] ends)
         {
             var compiler = new Compilation(_sourceResolver, sourceEncoding, decodingOptions)
-                { LegacyDialogueBreaks = legacy };
+                { LegacyDialogueBreaks = legacy, OmittedCalls = LegacyCalls.ProgressAndVideo };
             int[][][] positions = [];
             var set = CompileModules(current.Name, globals, null, current.SourceScopes, compiler,
                 file => positions = DialogueSaveLayout.PartEnds(file))!;
@@ -140,29 +160,46 @@ public sealed class FileSystemNsxModuleLocator(string bytecodeDirectory, string 
         }
     }
 
-    internal override MediaSaveLayout? GetMediaSaveLayout(NsxModule current, GlobalsLookupTable globals)
+    internal override CallSaveLayout? GetCallSaveLayout(NsxModule current, GlobalsLookupTable globals, byte[]? savedHash)
     {
         string source = LoadSourceText(current.Name).Source;
-        if (!source.Contains("DrawEffect", StringComparison.Ordinal) && !source.Contains("MoviePlay", StringComparison.Ordinal))
-            return null;
-        List<BytecodeSpan> before = [], after = [];
-        NsxModule previous = Build(true, before), compiled = Build(false, after);
-        if (before.Count == 0 || before.Count != after.Count || compiled.SaveLayoutHash is null
-            || !compiled.SaveLayoutHash.AsSpan().SequenceEqual(current.SaveLayoutHash)) return null;
-        int delta = 0;
-        for (int i = 0; i < before.Count; i++)
+        bool media = source.Contains("DrawEffect", StringComparison.Ordinal) || source.Contains("MoviePlay", StringComparison.Ordinal);
+        bool progress = source.Contains("Conquest", StringComparison.Ordinal) || source.Contains("LockVideo", StringComparison.Ordinal);
+        if (!media && !progress) return null;
+        // Hashless v1/v2 saves predate both additions. With a hash only accept a
+        // layout that can be reproduced from this source and its original scope.
+        if (progress && media && savedHash is not null)
         {
-            if (before[i].Start + delta != after[i].Start) return null;
-            delta += after[i].Length - before[i].Length;
+            if (Match(LegacyCalls.ProgressAndVideo) is { } recent) return recent;
+            if (Match(LegacyCalls.Media) is { } mediaOnly) return mediaOnly;
         }
-        return previous.Code.Length + delta == current.Code.Length ? new(previous, before, after) : null;
+        return Match((media ? LegacyCalls.Media : 0) | (progress ? LegacyCalls.ProgressAndVideo : 0));
 
-        NsxModule Build(bool legacy, List<BytecodeSpan> spans)
+        CallSaveLayout? Match(LegacyCalls group)
+        {
+            List<BytecodeSpan> before = [], after = [];
+            NsxModule previous = Build(group, true, before);
+            if (before.Count == 0 || (savedHash is not null && !savedHash.AsSpan().SequenceEqual(previous.SaveLayoutHash)))
+                return null;
+            NsxModule compiled = Build(group, false, after);
+            if (before.Count != after.Count || compiled.SaveLayoutHash is null
+                || !compiled.SaveLayoutHash.AsSpan().SequenceEqual(current.SaveLayoutHash)) return null;
+            int delta = 0;
+            for (int i = 0; i < before.Count; i++)
+            {
+                if (before[i].Start + delta != after[i].Start) return null;
+                delta += after[i].Length - before[i].Length;
+            }
+            return previous.Code.Length + delta == current.Code.Length ? new(previous, before, after) : null;
+        }
+
+        NsxModule Build(LegacyCalls group, bool legacy, List<BytecodeSpan> spans)
         {
             var compiler = new Compilation(_sourceResolver, sourceEncoding, decodingOptions)
             {
-                LegacyMediaCalls = legacy,
-                RecordMediaCall = (module, start, end) =>
+                OmittedCalls = legacy ? group : LegacyCalls.None,
+                TrackedCalls = group,
+                RecordCall = (module, start, end) =>
                 {
                     if (!NormalizeModuleName(module).Equals(current.Name, StringComparison.OrdinalIgnoreCase)) return;
                     // A previously unknown outer call also suppressed its nested arguments.
@@ -189,7 +226,7 @@ public sealed class FileSystemNsxModuleLocator(string bytecodeDirectory, string 
     }
 }
 
-internal sealed record MediaSaveLayout(NsxModule Previous, List<BytecodeSpan> Before, List<BytecodeSpan> After)
+internal sealed record CallSaveLayout(NsxModule Previous, List<BytecodeSpan> Before, List<BytecodeSpan> After)
 {
     public int Map(int position)
     {
@@ -197,7 +234,7 @@ internal sealed record MediaSaveLayout(NsxModule Previous, List<BytecodeSpan> Be
         for (int i = 0; i < Before.Count; i++)
         {
             if (position <= Before[i].Start) break;
-            if (position < Before[i].End) throw new InvalidDataException("Saved position is inside a replaced media call.");
+            if (position < Before[i].End) throw new InvalidDataException("Saved position is inside a replaced call.");
             delta = After[i].End - Before[i].End;
         }
         return checked(position + delta);

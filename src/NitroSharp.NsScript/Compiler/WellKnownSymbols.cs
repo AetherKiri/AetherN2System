@@ -15,6 +15,7 @@ internal static class WellKnownSymbols
         {
             s_builtInFunctions[function.ToString()] = function;
         }
+        s_builtInFunctions["LockVideo"] = BuiltInFunction.XBOX360_LockVideo;
         s_builtInFunctions["FileExists"] = BuiltInFunction.AvailableFile;
 
         s_builtInConstants = new Dictionary<string, BuiltInConstant>(StringComparer.OrdinalIgnoreCase);

@@ -123,6 +123,8 @@ public sealed class NsxModule
     public ref readonly SubroutineRuntimeInfo GetSubroutineRuntimeInfo(int subroutineIndex)
         => ref _srti[subroutineIndex];
 
+    internal ReadOnlySpan<SubroutineRuntimeInfo> Routines => _srti;
+
     public string GetSubroutineName(int subroutineIndex)
         => _srti[subroutineIndex].SubroutineName;
 
