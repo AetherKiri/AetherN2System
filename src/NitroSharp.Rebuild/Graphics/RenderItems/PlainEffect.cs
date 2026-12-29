@@ -123,10 +123,7 @@ internal sealed partial class PlainEffect : RenderItem
         texture = _blurredSnapshot ?? texture;
         RenderContext render = ctx.RenderContext;
         (Vector2 topLeft, Vector2 bottomRight) = texture.GetTexCoords(render);
-        var quad = QuadPrimitive.Create(GetSize(render),
-            GetVisualMatrix(render, GetSize(render), useScaling: true, aligned: false),
-            topLeft, bottomRight, Color.ToVector4());
-        PushQuad(render, render.MainBatch, quad, texture.Resolve(render), null);
+        DrawTexture(render, render.MainBatch, GetSize(render), texture.Resolve(render), topLeft, bottomRight);
     }
 
     public override void Dispose()

@@ -57,12 +57,15 @@ public readonly struct GlobalsDump
 [Persistable]
 internal readonly partial record struct GlobalArrayAlias(string Name, string Owner, ConstantValue[] Path);
 
+public readonly record struct ScriptRoutine(string Name, string[] Blocks);
+
 public sealed class NsScriptVM
 {
     private readonly Log _log;
     private readonly NsxModuleLocator _moduleLocator;
-    private readonly Dictionary<NsxModule, MediaSaveLayout?> _mediaSaveLayouts = new();
+    private readonly Dictionary<(NsxModule, string), CallSaveLayout?> _callSaveLayouts = new();
     private readonly bool _translatedLegacyNps;
+    private readonly Dictionary<string, ScriptRoutine[]> _readRoutines = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, NsxModule> _loadedModules;
     private readonly Dictionary<string, NsxModule> _scopedSceneModules = new();
     private NsxModule? _currentModule;
@@ -133,6 +136,12 @@ public sealed class NsScriptVM
     public ConstantValue GetHostVariable(string name)
         => GlobalsLookup.Variables.TryGetValue(name, out int index) ? _variables[index] : ConstantValue.Null;
 
+    public void SetHostVariable(string name, ConstantValue value)
+    {
+        int index = EnsureSaveGlobal(name, flag: false);
+        _variables[index] = value;
+    }
+
     public ConstantValue GetHostFlag(string name)
         => GlobalsLookup.Flags.TryGetValue(name, out int index) ? _flags[index] : ConstantValue.Null;
 
@@ -184,6 +193,32 @@ public sealed class NsScriptVM
                 yield return alias.Owner;
             }
         }
+    }
+
+    public ReadOnlySpan<ScriptRoutine> GetReadRoutines(string file, out string name)
+    {
+        file = file.Replace('\\', '/');
+        if (file.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) file = file[5..];
+        if (file.StartsWith("nss/", StringComparison.OrdinalIgnoreCase)) file = file[4..];
+        if (file.EndsWith(".nss", StringComparison.OrdinalIgnoreCase)) file = file[..^4];
+        name = "";
+        if (file.Length == 0 || Path.IsPathRooted(file) || file.Contains(':') || file.Contains('\0')
+            || file.Split('/').Contains("..")) return [];
+        name = _moduleLocator.NormalizeModuleName(file);
+        if (_readRoutines.TryGetValue(name, out var cached)) return cached;
+        ScriptRoutine[]? routines;
+        if (_loadedModules.TryGetValue(name, out var module))
+        {
+            routines = new ScriptRoutine[module.Routines.Length];
+            for (int i = 0; i < routines.Length; i++)
+            {
+                ref readonly var routine = ref module.Routines[i];
+                routines[i] = new(routine.SubroutineName, routine.DialogueBlockInfos.Select(b => b.name).ToArray());
+            }
+        }
+        else routines = _moduleLocator.ReadRoutines(name);
+        if (routines is null) return [];
+        return _readRoutines[name] = routines;
     }
 
     internal NsxModule GetModule(string name)
@@ -356,7 +391,7 @@ public sealed class NsScriptVM
         };
         int frames = ReadSaveCount(reader, 4096);
         bool resolveCaller = false;
-        var migrations = new List<(int Index, NsxModule Current, MediaSaveLayout Layout)>();
+        var migrations = new List<(int Index, NsxModule Current, CallSaveLayout Layout)>();
         for (int i = 0; i < frames; i++)
         {
             NsxModule module = ReadSaveModule(reader, out bool source);
@@ -364,10 +399,13 @@ public sealed class NsScriptVM
             byte[]? savedHash = version == 3 ? reader.ReadBytes(NsxConstants.SaveLayoutHashSize) : null;
             if (savedHash is null || !savedHash.AsSpan().SequenceEqual(GetSaveLayoutHash(module)))
             {
-                if (source && !_mediaSaveLayouts.TryGetValue(module, out _))
-                    _mediaSaveLayouts[module] = _moduleLocator.GetMediaSaveLayout(module, GlobalsLookup);
-                if (_mediaSaveLayouts.TryGetValue(module, out var layout) && layout is not null
-                    && (savedHash is null || savedHash.AsSpan().SequenceEqual(GetSaveLayoutHash(layout.Previous))))
+                var key = (module, savedHash is null ? "" : Convert.ToHexString(savedHash));
+                if (!_callSaveLayouts.TryGetValue(key, out var layout) && source)
+                {
+                    layout = _moduleLocator.GetCallSaveLayout(module, GlobalsLookup, savedHash);
+                    if (layout is not null) _callSaveLayouts.Add(key, layout);
+                }
+                if (layout is not null)
                 {
                     migrations.Add((i, module, layout));
                     module = layout.Previous;
@@ -588,6 +626,19 @@ public sealed class NsScriptVM
         }
         if (children > budget) throw new InvalidDataException("Saved value array is too large.");
         for (int i = 0; i < children; i++) ValidateSaveValue(ref reader, depth + 1, ref budget);
+    }
+
+    // Run an optional startup helper in the restored thread's namespace before
+    // resuming its saved instruction. Do not create a second script process.
+    public bool TryQueueStartupFunction(ref NsScriptThreadState thread, string symbol)
+    {
+        if (thread.DoneExecuting) return false;
+        NsxModule root = thread.CallFrameStack[0].Module;
+        NsScriptThreadState? helper = CreateThread(root.Name, symbol);
+        if (helper is not { } entry || entry.CurrentFrame.RuntimeInfo.SubroutineKind != SubroutineKind.Function)
+            return false;
+        thread.CallFrameStack.Push(entry.CurrentFrame);
+        return true;
     }
 
     public NsScriptThreadState? CreateThread(string moduleName, string symbol)
@@ -884,6 +935,8 @@ public sealed class NsScriptVM
                     }
                     break;
                 case Opcode.Return:
+                    if (frame.EndPosition is null && frame.RuntimeInfo.DialogueBlockInfos.Length == 0)
+                        builtins.CompleteTextlessRoutine(thisModule.Name, frame.RuntimeInfo.SubroutineName);
                     if (thread.CallFrameStack.Count > 0)
                     {
                         if (frame.HasCallScope) builtins.LeaveCallScope();
@@ -917,8 +970,8 @@ public sealed class NsScriptVM
                 case Opcode.Dispatch:
                 case Opcode.DispatchWide:
                     builtins.DialogueCallerModule = SceneCaller(ref thread);
-                    dispatchBuiltIn(ref program, ref thread, wide: opcode == Opcode.DispatchWide);
-                    frame.ProgramCounter = program.Position;
+                    if (dispatchBuiltIn(ref program, ref thread, wide: opcode == Opcode.DispatchWide))
+                        frame.ProgramCounter = program.Position;
                     return TickResult.Ok;
 
                 case Opcode.ActivateBlock:
@@ -979,7 +1032,7 @@ public sealed class NsScriptVM
             thread.EvalStack.Push(ref value);
         }
 
-        void dispatchBuiltIn(ref BytecodeStream program, ref NsScriptThreadState thread, bool wide)
+        bool dispatchBuiltIn(ref BytecodeStream program, ref NsScriptThreadState thread, bool wide)
         {
             ref CallFrame frame = ref thread.CurrentFrame;
             ref ValueStack<ConstantValue> evalStack = ref thread.EvalStack;
@@ -989,6 +1042,31 @@ public sealed class NsScriptVM
             ConstantValue? result = null;
             switch (func)
             {
+                case BuiltInFunction.Escape:
+                    int levels = args.IsEmpty ? 0 : (int)(args[0].AsNumber() ?? 0);
+                    if (levels <= 0) break;
+                    evalStack.Pop(argCount);
+                    while (levels-- > 0 && !thread.DoneExecuting)
+                    {
+                        if (thread.CurrentFrame.HasCallScope) builtins.LeaveCallScope();
+                        thread.CallFrameStack.Pop();
+                    }
+                    // The caller resumes after its call opcode, with its own result slot.
+                    return false;
+                case BuiltInFunction.ClearScore:
+                    // Reset() replaces the scene. Only ClearScore resets script storage.
+                    string scope = args.IsEmpty ? "" : args[0].ConvertToString().ToUpperInvariant();
+                    if (scope is "LOCAL" or "ALL") Array.Clear(_variables);
+                    if (scope is "GLOBAL" or "ALL")
+                    {
+                        // The save directory is provided by the host, independent of progress.
+                        bool hasPath = GlobalsLookup.Flags.TryGetValue("SYSTEM_save_path", out int pathIndex);
+                        ConstantValue savePath = hasPath ? _flags[pathIndex] : default;
+                        Array.Clear(_flags);
+                        if (hasPath) _flags[pathIndex] = savePath;
+                        InitializeAudioDefaults();
+                    }
+                    break;
                 case BuiltInFunction.Array:
                     if (args.Length > 0) EnsureArray(args[0]).SetItems(args[1..]);
                     break;
@@ -1017,6 +1095,7 @@ public sealed class NsScriptVM
 
             evalStack.Pop(argCount);
             evalStack.Push(result ?? ConstantValue.Null);
+            return true;
         }
 
         CallFrame externalCall(ref BytecodeStream program)

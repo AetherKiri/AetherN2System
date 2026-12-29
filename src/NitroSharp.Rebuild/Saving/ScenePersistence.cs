@@ -28,7 +28,7 @@ namespace NitroSharp.Saving
             Process, Blank, CallScope, Thread, Image, Sprite, SolidColor, DialogueBox,
             DialoguePage, TextBlock, FrameSequence, Audio, Video, Scrollbar, Choice,
             MouseState, PlainEffect, AlphaMask, TransparentSurface, MonochromeEffect, SepiaEffect, Stencil, ShadedAlphaMask, Camera,
-            NegaPosiEffect, KitanoBlueEffect, Weather, Lens
+            NegaPosiEffect, KitanoBlueEffect, Weather, Lens, CompulsoryAudio
         }
 
         public static byte[] Capture(GameContext ctx, Process process)
@@ -40,7 +40,8 @@ namespace NitroSharp.Saving
                 : throw new InvalidOperationException($"Save references an entity outside the scene: {entity.GetAbsolutePath()}");
             using var output = new MemoryStream();
             using var writer = new BinaryWriter(output, Encoding.UTF8, leaveOpen: true);
-            writer.Write(-5);
+            bool hasTrails = entities.Exists(entity => entity is RenderItem { Trail: not null });
+            writer.Write(hasTrails ? -6 : -5);
             writer.Write(entities.Count);
             foreach (Entity entity in entities)
             {
@@ -95,6 +96,11 @@ namespace NitroSharp.Saving
                     render.WriteRenderSave(writer);
                     writer.Write(render.Distortion is not null);
                     render.Distortion?.Write(writer);
+                    if (hasTrails)
+                    {
+                        writer.Write(render.Trail is not null);
+                        render.Trail?.Write(writer);
+                    }
                 }
             }
             writer.Write(process.Aliases.SaveEntries.Count);
@@ -121,7 +127,8 @@ namespace NitroSharp.Saving
             using var input = new MemoryStream(data, writable: false);
             using var reader = new BinaryReader(input, Encoding.UTF8);
             int count = reader.ReadInt32();
-            bool hasMediaEffects = count == -5;
+            bool hasTrails = count == -6;
+            bool hasMediaEffects = hasTrails || count == -5;
             bool hasRetirement = hasMediaEffects || count == -4;
             bool hasHideable = count == -3 || hasRetirement;
             bool extended = count == -2 || hasHideable;
@@ -146,7 +153,7 @@ namespace NitroSharp.Saving
                     bool locked = reader.ReadBoolean();
                     bool retire = hasRetirement && kind is (Kind.PlainEffect or Kind.MonochromeEffect or Kind.SepiaEffect
                         or Kind.NegaPosiEffect or Kind.KitanoBlueEffect or Kind.Weather or Kind.Lens
-                        or Kind.SolidColor or Kind.TextBlock or Kind.Audio or Kind.Thread)
+                        or Kind.SolidColor or Kind.TextBlock or Kind.Audio or Kind.CompulsoryAudio or Kind.Thread)
                         && reader.ReadBoolean();
                     int priority = reader.ReadInt32();
                     Entity entity = kind switch
@@ -165,7 +172,8 @@ namespace NitroSharp.Saving
                         Kind.DialoguePage => ReadPage(),
                         Kind.TextBlock => TextBlock.ReadTextSave(name, parent!, priority, reader, ctx),
                         Kind.FrameSequence => FrameSequence.ReadSequenceSave(name, parent, priority, reader, ctx),
-                        Kind.Audio => AudioEntity.ReadAudioSave(name, parent, reader, ctx, hasMediaEffects, retire),
+                        Kind.Audio or Kind.CompulsoryAudio => AudioEntity.ReadAudioSave(name, parent, reader, ctx,
+                            hasMediaEffects, retire, kind == Kind.CompulsoryAudio),
                         Kind.Video => Video.ReadVideoSave(name, parent, priority, reader, ctx, hasMediaEffects),
                         Kind.Scrollbar => Scrollbar.ReadScrollbarSave(name, parent, priority, reader, ctx, resolve),
                         Kind.Choice => ChoiceEntity.ReadChoiceSave(name, parent, reader, resolve),
@@ -185,6 +193,8 @@ namespace NitroSharp.Saving
                     if (entity is RenderItem visual) visual.ReadRenderSave(reader, ctx, hasHideable, hasRetirement);
                     if (entity is RenderItem distorted && hasMediaEffects && reader.ReadBoolean())
                         distorted.Distortion = SpriteDistortion.Read(reader);
+                    if (entity is RenderItem moving && hasTrails && reader.ReadBoolean())
+                        moving.Trail = MotionTrail.Read(reader);
                     if (entity is TextBlock text) text.RestoreMuramasaChoicePosition(ctx);
                     if (enabled) entity.Enable(); else entity.Disable();
                     if (locked) entity.Request(NsEntityAction.Lock);
@@ -278,6 +288,7 @@ namespace NitroSharp.Saving
             Sprite { TransparentSurface: true } => Kind.TransparentSurface,
             Sprite when entity.GetType() == typeof(Sprite) => Kind.Sprite, SolidColorRect => Kind.SolidColor, DialogueBox => Kind.DialogueBox,
             DialoguePage => Kind.DialoguePage, TextBlock => Kind.TextBlock, FrameSequence => Kind.FrameSequence,
+            AudioEntity { CompulsorySuspend: true } => Kind.CompulsoryAudio,
             AudioEntity => Kind.Audio, Video => Kind.Video, ChoiceEntity => Kind.Choice,
             MouseStateEntity => Kind.MouseState,
             WeatherEffect => Kind.Weather, LensEffect => Kind.Lens,
@@ -949,7 +960,7 @@ namespace NitroSharp.Media
             w.Write(SourcePath ?? throw new NotSupportedException("Cannot save audio without a source asset path."));
             w.Write((int)_kind); w.Write(_looping); w.Write(_loopRegion is not null);
             if (_loopRegion is { } loop) { w.Write(loop.Start.Ticks); w.Write(loop.End.Ticks); }
-            w.Write(_playbackStarted); w.Write(_hasPlayed); w.Write(_stream?.SavePaused ?? false);
+            w.Write(_playbackStarted); w.Write(_hasPlayed); w.Write(!_pausedByMenu && _stream?.SavePaused == true);
             TimeSpan elapsed = Elapsed;
             if (_looping && elapsed > TimeSpan.Zero)
             {
@@ -963,12 +974,12 @@ namespace NitroSharp.Media
             _pan.Write(w); _frequency.Write(w);
         }
         internal static AudioEntity ReadAudioSave(EntityName name, Entity? parent, BinaryReader r, GameContext ctx,
-            bool hasMediaEffects, bool retireWhenIdle)
+            bool hasMediaEffects, bool retireWhenIdle, bool compulsorySuspend)
         {
             string path = r.ReadString(); var kind = (NsAudioKind)r.ReadInt32();
             var audio = new AudioEntity(name, parent,
                 () => ctx.Content.TryOpenStream(path) ?? throw new FileNotFoundException("Saved audio is missing.", path),
-                ctx.AudioContext, kind, ctx.VM) { SourcePath = path };
+                ctx.AudioContext, kind, ctx.VM) { SourcePath = path, CompulsorySuspend = compulsorySuspend };
             try
             {
                 bool looping = r.ReadBoolean();
@@ -976,6 +987,7 @@ namespace NitroSharp.Media
                 audio.SetLooping(looping);
                 bool started = r.ReadBoolean(); audio._hasPlayed = r.ReadBoolean(); bool paused = r.ReadBoolean();
                 TimeSpan position = TimeSpan.FromTicks(r.ReadInt64());
+                if (!started && position > TimeSpan.Zero) audio.SetPosition(position);
                 audio._volume = r.ReadSingle(); audio._fadeStart = r.ReadSingle(); audio._fadeTarget = r.ReadSingle();
                 audio._fadeDuration = r.ReadSingle(); audio._fadeElapsed = r.ReadSingle(); audio.ApplyVolume();
                 if (hasMediaEffects)

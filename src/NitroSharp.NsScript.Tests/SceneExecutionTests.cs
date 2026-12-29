@@ -14,12 +14,31 @@ namespace NitroSharp.NsScript.Tests;
 public sealed class SceneExecutionTests
 {
     [Fact]
+    public void EscapeReturnsAcrossFunctionAndSceneAndReleasesTheCallScope()
+    {
+        using var script = new ScriptFiles("""
+            chapter main {
+                call_scene episode.nss->replay;
+                CreateChoice("returned");
+            }
+            """, """
+            scene replay { EndReplay(); CreateChoice("unreachable"); }
+            function EndReplay() { Escape(2); CreateChoice("also-unreachable"); }
+            """);
+        var result = script.Run();
+        Assert.Equal(new[] { "returned" }, result.Choices);
+        Assert.Equal(new[] { "enter", "leave" }, result.CallScopeEvents);
+        Assert.Equal(0, result.CallScopeDepth);
+    }
+
+    [Fact]
     public void AudioCommandsPreserveRelativeTargetsAndAuthoredTiming()
     {
         using var script = new ScriptFiles("""
             chapter main {
                 SetPan("voice", 240, -1000, null);
                 SetFrequency("voice", 500, @500, null);
+                SetStream("music", 2000);
             }
             """, "");
         var result = script.Run();
@@ -33,6 +52,7 @@ public sealed class SceneExecutionTests
         Assert.Equal(TimeSpan.FromMilliseconds(500), rate.Duration);
         Assert.True(rate.Amount.IsDelta);
         Assert.Equal(.5f, (float)rate.Amount);
+        Assert.Equal(("music", TimeSpan.FromSeconds(2)), Assert.Single(result.Seeks));
     }
 
     [Fact]
@@ -460,6 +480,8 @@ public sealed class SceneExecutionTests
 
     private sealed class TestBuiltins : BuiltInFunctions
     {
+        public List<(string Query, TimeSpan Position)> Seeks { get; } = [];
+        public override void SetStream(in EntityQuery query, TimeSpan position) => Seeks.Add((query.ToString(), position));
         public List<(string Query, TimeSpan Duration, NsRational Amount)> PanChanges { get; } = [];
         public List<(string Query, TimeSpan Duration, NsRational Amount)> FrequencyChanges { get; } = [];
         public override void SetPan(in EntityQuery query, TimeSpan duration, NsRational pan, NsEaseFunction ease)

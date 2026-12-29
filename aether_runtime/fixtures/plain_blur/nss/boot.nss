@@ -57,5 +57,20 @@ chapter main
     WaitKey();
     Delete("lens");
     WaitKey();
+    Delete("stripes");
+    CreateColor("black", 1, 0, 0, 320, 180, "BLACK");
+    CreateColor("actor", 2, 0, 60, 10, 60, "RED");
+    SetBlur("actor", true, 3, 500, 100, false);
+    Move("actor", 1000, 300, 60, null, false);
+    WaitKey();
+    SetBlur("actor", false);
+    Move("actor", 1000, 0, 60, null, false);
+    WaitKey();
+    LockVideo(true);
+    LockVideo(true);
+    CreateColor("cover", 5, 0, 0, 320, 180, "GREEN");
+    WaitKey();
+    XBOX360_LockVideo(false);
+    WaitKey();
     Exit();
 }

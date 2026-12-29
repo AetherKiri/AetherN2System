@@ -335,11 +335,17 @@ namespace NitroSharp.Graphics
             return staging;
         }
 
-        public void EndFrame()
+        public void EndFrame(bool videoLocked = false)
         {
             MainBatch.End();
             if (_captureFrame)
-                _drawCommands.CopyTexture(_swapchainTarget.ColorTarget, _presentedTarget.ColorTarget);
+            {
+                // The host still reads the swapchain every tick while scripts and uploads run.
+                if (videoLocked)
+                    _drawCommands.CopyTexture(_presentedTarget.ColorTarget, _swapchainTarget.ColorTarget);
+                else
+                    _drawCommands.CopyTexture(_swapchainTarget.ColorTarget, _presentedTarget.ColorTarget);
+            }
 
             _secondaryCommandList.End();
             _drawCommands.End();

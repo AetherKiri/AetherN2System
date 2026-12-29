@@ -20,19 +20,6 @@ internal sealed class SolidColorRect : RenderItem
     {
         RenderContext renderContext = ctx.RenderContext;
 
-        DesignSize size = GetSize(renderContext);
-        var quad = QuadPrimitive.Create(
-            size,
-            GetVisualMatrix(renderContext, size, useScaling: true, aligned: false),
-            Vector2.Zero,
-            Vector2.One,
-            Color.ToVector4()
-        );
-
-        PushQuad(renderContext, renderContext.MainBatch,
-            quad,
-            renderContext.WhiteTexture,
-            null
-        );
+        DrawTexture(renderContext, renderContext.MainBatch, _size, renderContext.WhiteTexture, Vector2.Zero, Vector2.One);
     }
 }

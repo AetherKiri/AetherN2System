@@ -174,10 +174,7 @@ internal sealed partial class FrameSequence : RenderItem
         RenderContext render = ctx.RenderContext;
         DesignSize size = GetSize(render);
         (Vector2 topLeft, Vector2 bottomRight) = _current.GetTexCoords(render);
-        var quad = QuadPrimitive.Create(size,
-            GetVisualMatrix(render, size, useScaling: true, aligned: false),
-            topLeft, bottomRight, Color.ToVector4());
-        PushQuad(render, render.MainBatch, quad, _current.Resolve(render), null);
+        DrawTexture(render, render.MainBatch, size, _current.Resolve(render), topLeft, bottomRight);
     }
 
     public override void Dispose()

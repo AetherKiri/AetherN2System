@@ -79,19 +79,7 @@ internal partial class Sprite : RenderItem
         SpriteTexture displayedTexture = _filteredTexture ?? _texture;
         DesignSize size = GetSize(ctx);
         (Vector2 uvTopLeft, Vector2 uvBottomRight) = displayedTexture.GetTexCoords(ctx);
-        var quad = QuadPrimitive.Create(
-            size,
-            GetVisualMatrix(ctx, size, useScaling: true, aligned: false),
-            uvTopLeft,
-            uvBottomRight,
-            Color.ToVector4()
-        );
-
-        PushQuad(ctx, drawBatch,
-            quad,
-            displayedTexture.Resolve(ctx),
-            null
-        );
+        DrawTexture(ctx, drawBatch, size, displayedTexture.Resolve(ctx), uvTopLeft, uvBottomRight);
     }
 }
 

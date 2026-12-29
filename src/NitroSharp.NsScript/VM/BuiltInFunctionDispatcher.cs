@@ -216,6 +216,9 @@ internal sealed class BuiltInFunctionDispatcher
             case BuiltInFunction.SetShade:
                 SetShade(ref args);
                 break;
+            case BuiltInFunction.SetBlur:
+                SetBlur(ref args);
+                break;
             case BuiltInFunction.SetTone:
                 SetTone(ref args);
                 break;
@@ -297,6 +300,9 @@ internal sealed class BuiltInFunctionDispatcher
                 break;
             case BuiltInFunction.SetLoopPoint:
                 SetLoopPoint(ref args);
+                break;
+            case BuiltInFunction.SetStream:
+                _impl.SetStream(args.TakeEntityQuery(), args.TakeTimeSpan());
                 break;
             case BuiltInFunction.WaitPlay:
                 WaitPlay(ref args);
@@ -385,7 +391,14 @@ internal sealed class BuiltInFunctionDispatcher
                 break;
 
             case BuiltInFunction.XBOX360_LockVideo:
-                XBOX360_LockVideo(ref args);
+                _impl.LockVideo(args.TakeOptionalSwitch() ?? false);
+                break;
+            case BuiltInFunction.Conquest:
+                string file = args.TakeString();
+                ConstantValue target = args.TakeOpt(ConstantValue.Null);
+                string? scene = target.IsNull ? null : target.ConvertToString();
+                if (string.Equals(scene, "null", StringComparison.OrdinalIgnoreCase)) scene = null;
+                SetResult(ConstantValue.Boolean(_impl.Conquest(file, scene, args.TakeOptionalSwitch())));
                 break;
             case BuiltInFunction.XBOX360_IsSignin:
                 XBOX360_IsSignin(ref args);
@@ -650,15 +663,8 @@ internal sealed class BuiltInFunctionDispatcher
     {
         EntityQuery query = args.TakeEntityQuery();
         // Shipped character-selection helpers use this exact null typo.
-        TimeSpan ts = args.NextIsString("nulll") ? ConsumeNullTypo(ref args) : args.TakeTimeSpan();
-        TimeSpan? tsOpt = ts > TimeSpan.Zero ? ts : null;
-        _impl.WaitAction(query, tsOpt);
-
-        static TimeSpan ConsumeNullTypo(ref ArgConsumer arguments)
-        {
-            arguments.Take();
-            return TimeSpan.Zero;
-        }
+        if (args.NextIsString("nulll")) args.Take();
+        _impl.WaitAction(query, args.TakeCompletionTimeout());
     }
 
     private void CreateName(ref ArgConsumer args)
@@ -716,14 +722,35 @@ internal sealed class BuiltInFunctionDispatcher
             args.TakeBool(), args.TakeBool(), args.TakeBool());
     }
 
+    private void SetBlur(ref ArgConsumer args)
+    {
+        EntityQuery query = args.TakeEntityQuery();
+        // SetBlur is a trail of transformed copies. SetShade controls the blur filter.
+        if (!string.Equals(args.TakeString(), "true", StringComparison.OrdinalIgnoreCase))
+        {
+            _impl.SetMotionTrail(query, 0, 0, 0, false);
+            return;
+        }
+        if (args.Count < 5) return;
+        int count = args.TakeInt(), opacity = args.TakeInt(), interval = args.TakeInt();
+        bool behind = args.TakeBool();
+        if (count is > 0 and <= 128 && opacity is > 0 and <= 1000 && interval > 0)
+            _impl.SetMotionTrail(query, count, opacity, interval, behind);
+    }
+
     private void SetTone(ref ArgConsumer args)
     {
         EntityQuery query = args.TakeEntityQuery();
         ConstantValue value = args.Take();
-        if (value.IsNull) _impl.SetTone(query, NsTone.None);
-        else if (value.AsBuiltInConstant() == BuiltInConstant.Monochrome) _impl.SetTone(query, NsTone.Monochrome);
-        else if (string.Equals(value.AsString(), "Sepia", StringComparison.OrdinalIgnoreCase)) _impl.SetTone(query, NsTone.Sepia);
-        else _impl.ReportInvalidArgument("SetTone", "tone", value);
+        switch (value.ConvertToString().ToUpperInvariant())
+        {
+            case "NULL": _impl.SetTone(query, NsTone.None); break;
+            case "MONOCHROME": _impl.SetTone(query, NsTone.Monochrome); break;
+            case "SEPIA": _impl.SetTone(query, NsTone.Sepia); break;
+            case "NEGAPOSI": _impl.SetTone(query, NsTone.NegaPosi); break;
+            case "KITANOBLUE": _impl.SetTone(query, NsTone.KitanoBlue); break;
+            default: _impl.ReportInvalidArgument("SetTone", "tone", value); break;
+        }
     }
 
     private void SetShade(ref ArgConsumer args)
@@ -817,7 +844,7 @@ internal sealed class BuiltInFunctionDispatcher
 
     private void WaitText(ref ArgConsumer args)
     {
-        _impl.WaitText(args.TakeEntityQuery(), args.TakeTimeSpan());
+        _impl.WaitText(args.TakeEntityQuery(), args.TakeCompletionTimeout() ?? TimeSpan.Zero);
     }
 
     private void SetVolume(ref ArgConsumer args)
@@ -1274,11 +1301,6 @@ internal sealed class BuiltInFunctionDispatcher
         _result = ConstantValue.Boolean(_impl.X360_IsSignedIn());
     }
 
-    private void XBOX360_LockVideo(ref ArgConsumer args)
-    {
-        bool unk = args.TakeBool();
-    }
-
     private void Fail()
     {
         throw new NotImplementedException();
@@ -1401,6 +1423,19 @@ internal sealed class BuiltInFunctionDispatcher
             int milliseconds = text is null ? (int)(value.AsNumber() ?? 0)
                 : int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) ? parsed : 0;
             return milliseconds == -1 ? null : TimeSpan.FromMilliseconds(unchecked((uint)milliseconds));
+        }
+
+        public bool? TakeOptionalSwitch()
+        {
+            ConstantValue value = TakeOpt(ConstantValue.Null);
+            if (value.IsNull) return null;
+            if (value.IsString)
+            {
+                string text = value.AsString()!;
+                if (text.Length == 0 || text.Equals("null", StringComparison.OrdinalIgnoreCase)) return null;
+                return text.Equals("true", StringComparison.OrdinalIgnoreCase);
+            }
+            return value.AsBool() ?? UnexpectedType<bool>(value.Type);
         }
 
         public bool TakeBool()

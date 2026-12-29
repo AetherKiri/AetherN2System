@@ -141,6 +141,7 @@ public enum BuiltInFunction : byte
     SetTextOrientation,
 
     // Keep host extensions outside the original sequential function IDs.
+    Conquest = 239,
     ReadFile = 240,
     WriteFile = 241,
     OpenSaveMenu = 242,

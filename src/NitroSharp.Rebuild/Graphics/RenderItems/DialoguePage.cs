@@ -43,8 +43,8 @@ internal sealed partial class DialoguePage : RenderItem
         base.Request(NsEntityAction.Disable);
         SaveLineSpacing = lineSpacing;
         _token = token;
-        _readKey = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
-            $"{token.Module.Name}\0{token.Module.GetSubroutineName(token.SubroutineIndex)}\0{token.BlockName}"));
+        _readKey = Saving.ScriptReadHistory.Key(token.Module.Name,
+            token.Module.GetSubroutineName(token.SubroutineIndex), token.BlockName);
         _verticalGlyphs = parent.Process.FontSettings.VerticalGlyphs;
         _block = token.Module.GetSubroutine(token.SubroutineIndex).DialogueBlocks[token.Offset];
         _layout = new TextLayout(maxWidth, maxHeight,
@@ -101,7 +101,7 @@ internal sealed partial class DialoguePage : RenderItem
         var settings = ctx.VM.SystemVariables.GetTextSettings();
         bool skip = ctx.StorySkipping;
         if (skip && !IsIdle && !(ctx.VM.GetHostFlag("SYSTEM_skip_absolute").AsBool() ?? false)
-            && !ctx.Saves.HasRead(_readKey))
+            && !ctx.Saves.History.HasRead(_readKey))
         {
             ctx.VM.SystemVariables.CancelSkip();
             skip = false;
@@ -192,7 +192,7 @@ internal sealed partial class DialoguePage : RenderItem
                     _unreadText = false;
                     goto done;
                 }
-                if (!ctx.World.IsSystemMenu) ctx.Saves.MarkRead(_readKey);
+                if (!ctx.World.IsSystemMenu) ctx.Saves.History.MarkRead(_readKey);
                 IsIdle = true;
                 break;
             }

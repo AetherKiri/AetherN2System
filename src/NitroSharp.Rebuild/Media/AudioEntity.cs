@@ -19,6 +19,8 @@ internal sealed partial class AudioEntity : Entity
     private float _appliedVolume = float.NaN;
     private MediaStream? _stream;
     private bool _playbackStarted;
+    private bool _pausedByMenu;
+    private TimeSpan _startPosition;
     private bool _hasPlayed;
     private bool _disposed;
     private bool _looping;
@@ -62,7 +64,7 @@ internal sealed partial class AudioEntity : Entity
             return (_duration = MediaStream.ProbeAudioDuration(input)).Value;
         }
     }
-    public TimeSpan Elapsed => _playbackStarted ? _stream?.Elapsed ?? TimeSpan.Zero : TimeSpan.Zero;
+    public TimeSpan Elapsed => _playbackStarted ? _stream?.Elapsed ?? TimeSpan.Zero : _startPosition;
     public bool IsPlaying => _playbackStarted && _stream is { IsPlaying: true };
     private bool IsFadedOut => _volume == 0 && _fadeDuration == 0;
     public bool IsIdle => (_hasPlayed && !IsPlaying) || IsFadedOut;
@@ -97,12 +99,36 @@ internal sealed partial class AudioEntity : Entity
         }
     }
 
+    internal bool CompulsorySuspend { get; private set; }
+    internal bool SuspendForMenu => CompulsorySuspend || _kind is NsAudioKind.SoundEffect or NsAudioKind.Voice;
+
+    // Request changes the policy. The menu transition owns the pause, so
+    // manually paused streams must stay paused when the story resumes.
+    internal void SetMenuSuspended(bool suspended)
+    {
+        if (suspended)
+        {
+            if (!SuspendForMenu || !_playbackStarted || _stream is not { SavePaused: false }) return;
+            _stream.Pause();
+            _pausedByMenu = true;
+        }
+        else if (_pausedByMenu)
+        {
+            _pausedByMenu = false;
+            _stream?.Resume();
+        }
+    }
+
     public override bool Request(NsEntityAction action)
     {
         if (_disposed)
             return false;
         switch (action)
         {
+            case NsEntityAction.CompulsorySuspend:
+            case NsEntityAction.EntrustSuspend:
+                CompulsorySuspend = action == NsEntityAction.CompulsorySuspend;
+                return true;
             case NsEntityAction.DestroyWhenIdle:
                 RetireWhenIdle = true;
                 return true;
@@ -114,16 +140,31 @@ internal sealed partial class AudioEntity : Entity
                 Stop();
                 return true;
             case NsEntityAction.Pause:
+                _pausedByMenu = false;
                 if (_playbackStarted)
                     _stream?.Pause();
                 return true;
             case NsEntityAction.Resume:
+                _pausedByMenu = false;
                 if (_playbackStarted)
                     _stream?.Resume();
                 return true;
             default:
                 return base.Request(action);
         }
+    }
+
+    public void SetPosition(TimeSpan position)
+    {
+        if (_disposed || position < TimeSpan.Zero || position >= Duration) return;
+        bool playing = _playbackStarted;
+        bool paused = _stream?.SavePaused == true;
+        // Seek before starting the decoder workers, just as on slot restoration.
+        Stop();
+        _startPosition = position;
+        if (!playing) return;
+        Play();
+        if (paused) _stream?.Pause();
     }
 
     private void Play()
@@ -136,6 +177,8 @@ internal sealed partial class AudioEntity : Entity
             stream.Resume();
         else
         {
+            if (_startPosition > TimeSpan.Zero) stream.RestorePosition(_startPosition);
+            _startPosition = TimeSpan.Zero;
             _playbackStarted = true;
             _hasPlayed = true;
             stream.Start();
@@ -149,7 +192,9 @@ internal sealed partial class AudioEntity : Entity
         finally
         {
             _stream = null;
+            _startPosition = TimeSpan.Zero;
             _playbackStarted = false;
+            _pausedByMenu = false;
             _pooledSource?.Dispose();
             _pooledSource = null;
         }

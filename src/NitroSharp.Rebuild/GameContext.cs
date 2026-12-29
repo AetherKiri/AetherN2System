@@ -58,6 +58,7 @@ internal sealed class GameContext : IDisposable
 
     private Builtins? _builtins;
     private GameSaveManager? _saves;
+    internal ScriptReadHistory? ReadHistory => _saves?.History;
     internal GameSaveManager Saves => _saves ??= new GameSaveManager(this);
     internal Builtins Builtins => _builtins
         ?? throw new InvalidOperationException("The game context has not finished initialization.");
@@ -144,15 +145,19 @@ internal sealed class GameContext : IDisposable
         World.BeginFrame();
         World.Update(this);
         _expressSkip.Update(this);
+        bool videoLocked = World.CurrentProcess.VideoLocked;
         RenderTarget? storyFrame = null;
         if (Content.ResolveAssets())
         {
             RenderContext.ResolveGlyphs();
             storyFrame = Saves.RecordStoryThumbnail();
-            RenderContext.MainBatch.Clear(RgbaFloat.Black);
-            if (!_expressSkip.TryRender(RenderContext)) World.Render(this);
+            if (!videoLocked)
+            {
+                RenderContext.MainBatch.Clear(RgbaFloat.Black);
+                if (!_expressSkip.TryRender(RenderContext)) World.Render(this);
+            }
         }
-        RenderContext.EndFrame();
+        RenderContext.EndFrame(videoLocked);
         RenderContext.Present();
         try { Saves.CompletePendingSaves(storyFrame); }
         finally

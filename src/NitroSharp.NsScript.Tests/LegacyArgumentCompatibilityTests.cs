@@ -56,6 +56,14 @@ public sealed class LegacyArgumentCompatibilityTests
                     WaitAction("panel", nulll);
                     WaitAction("panel", null);
                     WaitAction("panel", 250);
+                    WaitAction("panel", true);
+                    WaitAction("panel", false);
+                    WaitText("page", true);
+                    SetTone("panel", Monochrome);
+                    SetTone("panel", Sepia);
+                    SetTone("panel", NegaPosi);
+                    SetTone("panel", KitanoBlue);
+                    SetTone("panel", null);
                     SetAlias("sprite", "@background");
                     Fade("@@OnBG01", 0, 0, null, false);
                     $CPAzi_S = nul;
@@ -71,7 +79,9 @@ public sealed class LegacyArgumentCompatibilityTests
             var builtins = new TestBuiltins();
             for (int i = 0; i < 100 && !thread.DoneExecuting; i++) vm.Tick(ref thread, builtins);
             Assert.True(thread.DoneExecuting);
-            Assert.Equal(new TimeSpan?[] { null, null, TimeSpan.FromMilliseconds(250) }, builtins.Timeouts);
+            Assert.Equal(new TimeSpan?[] { null, null, TimeSpan.FromMilliseconds(250), null, TimeSpan.Zero }, builtins.Timeouts);
+            Assert.Equal(TimeSpan.Zero, builtins.TextTimeout);
+            Assert.Equal(new[] { NsTone.Monochrome, NsTone.Sepia, NsTone.NegaPosi, NsTone.KitanoBlue, NsTone.None }, builtins.Tones);
             Assert.Equal("background", Assert.Single(builtins.Aliases).Value);
             Assert.Equal("@@OnBG01", Assert.Single(builtins.Fades).ToString());
             Assert.Equal(NsEaseFunction.Linear, Assert.Single(builtins.MovementEasings));
@@ -82,6 +92,10 @@ public sealed class LegacyArgumentCompatibilityTests
     private sealed class TestBuiltins : BuiltInFunctions
     {
         public List<TimeSpan?> Timeouts { get; } = [];
+        public TimeSpan? TextTimeout { get; private set; }
+        public List<NsTone> Tones { get; } = [];
+        public override void SetTone(in EntityQuery query, NsTone tone) => Tones.Add(tone);
+        public override void WaitText(in EntityQuery query, TimeSpan timeout) => TextTimeout = timeout;
         public List<EntityAlias> Aliases { get; } = [];
         public List<EntityQuery> Fades { get; } = [];
         public List<NsEaseFunction> MovementEasings { get; } = [];

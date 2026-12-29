@@ -16,6 +16,32 @@ namespace NitroSharp.NsScript.Tests;
 public sealed class ArrayExecutionTests
 {
     [Fact]
+    public void ClearScoreSeparatesSceneVariablesFromPersistentProgress()
+    {
+        Execute("""
+            chapter main {
+                $BOX_Init = true;
+                Array($rows, 4, 5);
+                #SYSTEM_save_path = "saves";
+                #progress = 9;
+                ClearScore(LOCAL);
+                assert($BOX_Init == 0);
+                assert(Count($rows) == 0);
+                assert(#progress == 9);
+                $BGM_Init = true;
+                ClearScore(GLOBAL);
+                assert($BGM_Init == true);
+                assert(#progress == 0);
+                #progress = 1;
+                ClearScore(ALL);
+                assert(#SYSTEM_save_path == "saves");
+                assert($BGM_Init == 0);
+                assert(#progress == 0);
+            }
+            """);
+    }
+
+    [Fact]
     public void OrderedAndNamedRowsShareChildrenWithoutLosingTheirScalar()
     {
         Execute("""

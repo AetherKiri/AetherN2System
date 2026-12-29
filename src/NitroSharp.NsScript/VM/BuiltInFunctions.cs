@@ -120,6 +120,7 @@ public abstract class BuiltInFunctions
     public virtual void WaitText(in EntityQuery query, TimeSpan timeout) { NotImplemented(); }
 
     public virtual void BoxBlur(in EntityQuery query, uint nbPasses) { NotImplemented(); }
+    public virtual void SetMotionTrail(in EntityQuery query, int count, int opacity, int interval, bool behind) { NotImplemented(); }
     public virtual void SetTone(in EntityQuery query, NsTone tone)
     {
         if (tone == NsTone.Monochrome) Grayscale(query);
@@ -151,6 +152,7 @@ public abstract class BuiltInFunctions
     public virtual void ToggleLooping(in EntityQuery query, bool enable) { NotImplemented(); }
 
     public virtual void SetLoopRegion(in EntityQuery query, TimeSpan loopStart, TimeSpan loopEnd) { NotImplemented(); }
+    public virtual void SetStream(in EntityQuery query, TimeSpan position) { NotImplemented(); }
     public virtual void SetVolume(in EntityQuery query, TimeSpan duration, NsRational volume) { NotImplemented(); }
 
     public virtual void Fade(in EntityQuery query, TimeSpan duration, NsRational dstOpacity, NsEaseFunction easeFunction, TimeSpan waitTimeout) { NotImplemented(); }
@@ -222,6 +224,9 @@ public abstract class BuiltInFunctions
     public virtual void Reset() { NotImplemented(); }
 
     public virtual void DrawEffect(in EntityQuery query, TimeSpan duration, string effect, int start, int end, NsEaseFunction ease) { NotImplemented(); }
+    public virtual void LockVideo(bool locked) { NotImplemented(); }
+    public virtual bool Conquest(string file, string? scene, bool? value) => NotImplemented<bool>();
+    public virtual void CompleteTextlessRoutine(string module, string routine) { }
     public virtual void MoviePlay(string source, bool allowSkip) { NotImplemented(); }
     public virtual void SetPan(in EntityQuery query, TimeSpan duration, NsRational pan, NsEaseFunction ease) { NotImplemented(); }
     public virtual void SetFrequency(in EntityQuery query, TimeSpan duration, NsRational rate, NsEaseFunction ease) { NotImplemented(); }
